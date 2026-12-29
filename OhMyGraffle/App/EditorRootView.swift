@@ -1,6 +1,6 @@
 import SwiftUI
-import PhotosUI
-import UIKit
+import AppKit
+import UniformTypeIdentifiers
 import OhMyGraffleCore
 
 // MARK: - Root (connects FileDocument binding to EditorModel)
@@ -14,7 +14,7 @@ struct EditorRootView: View {
             if let model {
                 DocumentScreen(model: model)
             } else {
-                Color(uiColor: .systemBackground).ignoresSafeArea()
+                Color(nsColor: .windowBackgroundColor).ignoresSafeArea()
             }
         }
         .onAppear {
@@ -36,10 +36,9 @@ struct EditorRootView: View {
 struct DocumentScreen: View {
     @Bindable var model: EditorModel
 
-    @State private var showInspector: Bool = UIDevice.current.userInterfaceIdiom == .pad
+    @State private var showInspector: Bool = true
     @State private var activeSheet: ActiveSheet?
-    @State private var showPhotoPicker = false
-    @State private var photoItem: PhotosPickerItem?
+    @State private var showImageImporter = false
     @State private var toastTask: Task<Void, Never>?
 
     enum ActiveSheet: String, Identifiable {
@@ -121,9 +120,8 @@ struct DocumentScreen: View {
         .sheet(item: $activeSheet) { sheet in
             sheetContent(sheet)
         }
-        .photosPicker(isPresented: $showPhotoPicker, selection: $photoItem, matching: .images)
-        .onChange(of: photoItem) { _, newItem in
-            handlePhoto(newItem)
+        .fileImporter(isPresented: $showImageImporter, allowedContentTypes: [.image]) { result in
+            handleImageImport(result)
         }
         .onChange(of: model.statusMessage) { _, newValue in
             scheduleStatusClear(newValue)
@@ -134,7 +132,7 @@ struct DocumentScreen: View {
 
     @ToolbarContentBuilder
     private var toolbarContent: some ToolbarContent {
-        ToolbarItemGroup(placement: .topBarLeading) {
+        ToolbarItemGroup(placement: .navigation) {
             Menu {
                 Section {
                     Button {
@@ -163,15 +161,18 @@ struct DocumentScreen: View {
             }
             .accessibilityLabel("撤销与重做")
 
-            Button {
-                model.zoomToFit()
+            Menu {
+                Button { model.zoomIn() } label: { Label("放大  ⌘+", systemImage: "plus.magnifyingglass") }
+                Button { model.zoomOut() } label: { Label("缩小  ⌘-", systemImage: "minus.magnifyingglass") }
+                Button { model.zoomActualSize() } label: { Label("实际大小（100%）  ⌘0", systemImage: "1.magnifyingglass") }
+                Button { model.zoomToFit() } label: { Label("适应内容  ⌘1", systemImage: "arrow.up.left.and.arrow.down.right") }
             } label: {
-                Image(systemName: "arrow.up.left.and.arrow.down.right")
+                Image(systemName: "plus.magnifyingglass")
             }
-            .accessibilityLabel("缩放以适应内容")
+            .accessibilityLabel("缩放")
         }
 
-        ToolbarItemGroup(placement: .topBarTrailing) {
+        ToolbarItemGroup(placement: .primaryAction) {
             Menu {
                 Section("插入形状") {
                     ForEach(ShapeToolKind.allCases) { kind in
@@ -184,7 +185,7 @@ struct DocumentScreen: View {
                 }
                 Section("插入图片 / 图标") {
                     Button {
-                        showPhotoPicker = true
+                        showImageImporter = true
                     } label: {
                         Label("图片…", systemImage: "photo")
                     }
@@ -409,16 +410,28 @@ struct DocumentScreen: View {
     }
 
     private func insertIcon(_ name: String) {
-        let config = UIImage.SymbolConfiguration(pointSize: 88, weight: .regular)
-        guard let image = UIImage(systemName: name, withConfiguration: config)?.withTintColor(.systemBlue, renderingMode: .alwaysOriginal) else { return }
+        let config = NSImage.SymbolConfiguration(pointSize: 88, weight: .regular)
+        guard let symbol = NSImage(systemSymbolName: name, accessibilityDescription: nil)?.withSymbolConfiguration(config) else { return }
         let canvasSize = CGSize(width: 128, height: 128)
-        let renderer = UIGraphicsImageRenderer(size: canvasSize)
-        let rendered = renderer.image { _ in
-            let size = image.size
-            let origin = CGPoint(x: (canvasSize.width - size.width) / 2, y: (canvasSize.height - size.height) / 2)
-            image.draw(in: CGRect(origin: origin, size: size))
+        let image = NSImage(size: canvasSize)
+        image.lockFocus()
+        let drawRect = CGRect(
+            x: (canvasSize.width - symbol.size.width) / 2,
+            y: (canvasSize.height - symbol.size.height) / 2,
+            width: symbol.size.width,
+            height: symbol.size.height
+        )
+        symbol.draw(in: drawRect)
+        if let ctx = NSGraphicsContext.current?.cgContext {
+            ctx.setBlendMode(.sourceAtop)
+            ctx.setFillColor(NSColor.systemBlue.cgColor)
+            ctx.fill(CGRect(origin: .zero, size: canvasSize))
+            ctx.setBlendMode(.normal)
         }
-        guard let data = rendered.pngData() else { return }
+        image.unlockFocus()
+        guard let tiff = image.tiffRepresentation,
+              let rep = NSBitmapImageRep(data: tiff),
+              let data = rep.representation(using: .png, properties: [:]) else { return }
         let center = CGPoint(x: model.visibleCanvasRect.midX, y: model.visibleCanvasRect.midY)
         model.addImage(data: data, frame: CGRect(x: center.x - 64, y: center.y - 64, width: 128, height: 128))
     }
@@ -437,18 +450,17 @@ struct DocumentScreen: View {
         }
     }
 
-    private func handlePhoto(_ item: PhotosPickerItem?) {
-        guard let item else { return }
-        Task { @MainActor in
-            defer { photoItem = nil }
-            guard let data = try? await item.loadTransferable(type: Data.self), let image = UIImage(data: data) else { return }
-            let maxSide: CGFloat = 240
-            let scale = min(1, maxSide / max(image.size.width, image.size.height))
-            let size = CGSize(width: max(40, image.size.width * scale), height: max(40, image.size.height * scale))
-            let center = CGPoint(x: model.visibleCanvasRect.midX, y: model.visibleCanvasRect.midY)
-            let rect = CGRect(x: center.x - size.width / 2, y: center.y - size.height / 2, width: size.width, height: size.height)
-            model.addImage(data: data, frame: rect)
-        }
+    private func handleImageImport(_ result: Result<URL, Error>) {
+        guard case .success(let url) = result else { return }
+        let accessing = url.startAccessingSecurityScopedResource()
+        defer { if accessing { url.stopAccessingSecurityScopedResource() } }
+        guard let data = try? Data(contentsOf: url), let image = NSImage(data: data) else { return }
+        let maxSide: CGFloat = 240
+        let scale = min(1, maxSide / max(image.size.width, image.size.height))
+        let size = CGSize(width: max(40, image.size.width * scale), height: max(40, image.size.height * scale))
+        let center = CGPoint(x: model.visibleCanvasRect.midX, y: model.visibleCanvasRect.midY)
+        let rect = CGRect(x: center.x - size.width / 2, y: center.y - size.height / 2, width: size.width, height: size.height)
+        model.addImage(data: data, frame: rect)
     }
 }
 
@@ -477,7 +489,7 @@ struct TextEditOverlay: View {
                 .frame(minHeight: 72, maxHeight: 120)
                 .scrollContentBackground(.hidden)
                 .padding(6)
-                .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 8))
+                .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 8))
                 .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.secondary.opacity(0.3), lineWidth: 1))
                 .focused($focused)
         }

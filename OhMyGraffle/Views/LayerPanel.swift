@@ -42,14 +42,12 @@ struct LayerPanel: View {
                 }
             }
             .navigationTitle("图层")
-            .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
+                ToolbarItem(placement: .confirmationAction) {
                     Button("完成") { dismiss() }
                 }
             }
         }
-        .presentationDetents([.medium, .large])
     }
 
     // MARK: Rows

@@ -34,7 +34,7 @@ struct SearchView: View {
                     }
                 }
                 .padding(10)
-                .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 10))
+                .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 10))
                 .padding(12)
 
                 if model.searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -83,14 +83,12 @@ struct SearchView: View {
                 }
             }
             .navigationTitle("搜索")
-            .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
+                ToolbarItem(placement: .confirmationAction) {
                     Button("完成") { dismiss() }
                 }
             }
         }
-        .presentationDetents([.medium, .large])
         .onAppear {
             focused = true
             model.runSearch()

@@ -3,7 +3,7 @@
 ## 分层
 
 ```
-┌──────────────────────────── OhMyGraffle (iOS App, SwiftUI + UIKit) ────────────────────────────┐
+┌─────────────────────────── OhMyGraffle (macOS App, SwiftUI + AppKit) ───────────────────────────┐
 │  OhMyGraffleApp (DocumentGroup + FileDocument: OmnidraftDocument)                               │
 │    └─ EditorRootView  ──(Binding<OmniDocument>)──▶  EditorModel (@Observable)                   │
 │         │                                            ├─ document (OmniDocument)                 │
@@ -11,12 +11,12 @@
 │         │                                            ├─ selection / activeTool / viewport       │
 │         │                                            ├─ editingTextID / search / export state   │
 │         │                                            └─ perform(kind:mergeKey:)  ← 唯一写入口    │
-│         ├─ CanvasContainerView (UIViewRepresentable)                                            │
-│         │    └─ CanvasUIView (CoreGraphics 渲染 DocumentRenderer + 手势 + 选区/手柄/参考线/标尺)   │
+│         ├─ CanvasContainer (NSViewRepresentable)                                                │
+│         │    └─ CanvasNSView (CoreGraphics 渲染 DocumentRenderer + 鼠标/键盘 + 选区/手柄/参考线/标尺) │
 │         │    └─ MinimapView (SwiftUI Canvas, B7)                                                │
 │         ├─ InspectorPanel (J1–J4) / PaletteView (J7)                                            │
 │         ├─ LayerPanel (J5, C1a/C1b 拖拽) / SearchView (K4) / ExportSheet (A2)                    │
-│         └─ ShortcutsSettings (I4) + KeyCommandHost (UIKeyCommand, I1–I3)                        │
+│         └─ ShortcutsSettings (I4) + 键盘事件 (performKeyEquivalent / keyDown, I1–I3)             │
 └────────────────────────────────────────────────────────────────────────────────────────────────┘
                                               │ 依赖（本地 Swift Package）
 ┌──────────────────────────────── OhMyGraffleCore (纯 Swift, 可 macOS 单测) ───────────────────────┐
@@ -51,16 +51,16 @@
 - 合并键：同一对象的方向键移动/手柄拖动在时间窗口内使用同一 `mergeKey`，合并为一个撤销组。
   `⌘Z` = `undoGroup()`（整组撤销）；`⌘⌥Z` = `undoStep()`（组内逐步撤销）；`⌘⇧Z` = `redo()`。
 
-### 画布渲染与交互（UIKit + CoreGraphics）
+### 画布渲染与交互（AppKit + CoreGraphics）
 - `DocumentRenderer.draw(document:in:)` 在画布坐标系绘制全部内容，屏幕显示与 PNG 导出共用同一渲染器，保证所见即所得。
-- `CanvasUIView` 维护 `viewport`（scale + 画布原点偏移）；绘制时 `context.translateBy/scaleBy`，
+- `CanvasNSView`（flipped NSView）维护 `viewport`（scale + 画布原点偏移）；绘制时 `context.translateBy/scaleBy`，
   然后叠加 UI 层：网格 → 文档 → 选中高亮/手柄 → 连接线预览 → 智能对齐参考线 → 标尺 → 坐标读数。
-- 手势：单指（选择/拖对象/框选/绘制形状/拖连接线/拖动折点）、双指平移、捏合缩放、双击（编辑文字/进组/缩放）、长按（上下文菜单）。
-- 工具模式（I1）：选择、形状、连接线、文字、抓手；快捷键通过 `UIKeyCommand` 注入（可由 I4 设置覆盖）。
+- 交互：鼠标左键（选择/拖对象/框选/绘制形状/拖连接线/拖动折点，Shift 加选）、右键上下文菜单、滚轮/双指平移、捏合或 ⌘滚轮缩放、双击（编辑文字/进组/加折点/缩放）。
+- 工具模式（I1）：选择、形状、连接线、文字、抓手；快捷键由 `ShortcutSettings` 管理并在 `performKeyEquivalent` / `keyDown` 中匹配（I4 可自定义，保存到 UserDefaults）。
 
 ### 文件与导出
 - `.omnidraft`：`OmnidraftFile.encode/decode`，单文件 JSON（容器含 format/version/document）。
-- DocumentGroup 提供苹果标准文档体验（A4）：文档浏览器、新建/打开/重命名/移动、顶部标题菜单、文件名显示、自动保存。
+- DocumentGroup 提供苹果标准文档体验（A4）：标准窗口标题栏（文件名与文档菜单/路径）、新建/打开/重命名/移动、自动保存。
 - PNG 导出（A2）：`PNGRenderer` 固定 2x；范围 = 全部内容裁切 / 仅选中；背景 = 透明 / 白。
 
 ### 自动布局（H）
@@ -76,4 +76,4 @@
 | Core-Layout | `Layout/LayoutEngine.swift` |
 | Core-IO | `Editing/UndoHistory.swift`、`File/OmnidraftFile.swift`、`Search/DocumentSearch.swift` |
 | Core-Render | `Export/DocumentRenderer.swift`、`Export/PNGRenderer.swift` |
-| App | `OhMyGraffle/**`、`OhMyGraffle.xcodeproj` |
+| App | `OhMyGraffle/**`、`OhMyGraffle.xcodeproj`、`Config/Info.plist` |

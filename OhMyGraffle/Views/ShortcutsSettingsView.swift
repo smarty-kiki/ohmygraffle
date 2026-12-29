@@ -1,5 +1,5 @@
 import SwiftUI
-import UIKit
+import AppKit
 
 // MARK: - I4 快捷键自定义设置
 
@@ -50,9 +50,8 @@ struct ShortcutsSettingsView: View {
                 }
             }
             .navigationTitle("快捷键")
-            .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
+                ToolbarItem(placement: .confirmationAction) {
                     Button("完成") { dismiss() }
                 }
             }
@@ -62,7 +61,6 @@ struct ShortcutsSettingsView: View {
                 }
             }
         }
-        .presentationDetents([.medium, .large])
     }
 
     private func row(_ command: ShortcutCommand) -> some View {
@@ -78,7 +76,7 @@ struct ShortcutsSettingsView: View {
                     .font(.system(.footnote, design: .monospaced))
                     .padding(.horizontal, 8)
                     .padding(.vertical, 3)
-                    .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 6))
+                    .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 6))
                     .foregroundStyle(.secondary)
                 Image(systemName: model.shortcuts.isCustomized(command) ? "pencil.circle.fill" : "circle")
                     .font(.caption)
@@ -136,64 +134,39 @@ struct ShortcutsSettingsView: View {
 
 // MARK: - Key capture view (hardware keyboard)
 
-struct KeyCaptureView: UIViewRepresentable {
+struct KeyCaptureView: NSViewRepresentable {
     let onKey: (ShortcutKey) -> Void
 
-    func makeUIView(context: Context) -> KeyCaptureUIView {
-        let view = KeyCaptureUIView()
+    func makeNSView(context: Context) -> KeyCaptureNSView {
+        let view = KeyCaptureNSView()
         view.onKey = onKey
-        view.backgroundColor = .clear
         return view
     }
 
-    func updateUIView(_ uiView: KeyCaptureUIView, context: Context) {
-        uiView.onKey = onKey
-        if uiView.window != nil && !uiView.isFirstResponder {
-            uiView.becomeFirstResponder()
+    func updateNSView(_ nsView: KeyCaptureNSView, context: Context) {
+        nsView.onKey = onKey
+        if let window = nsView.window, window.firstResponder !== nsView {
+            window.makeFirstResponder(nsView)
         }
     }
 }
 
-final class KeyCaptureUIView: UIView {
+final class KeyCaptureNSView: NSView {
     var onKey: ((ShortcutKey) -> Void)?
 
-    override var canBecomeFirstResponder: Bool { true }
+    override var acceptsFirstResponder: Bool { true }
 
-    override func didMoveToWindow() {
-        super.didMoveToWindow()
-        if window != nil {
-            DispatchQueue.main.async { [weak self] in
-                self?.becomeFirstResponder()
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if let window {
+            DispatchQueue.main.async { [weak self, weak window] in
+                guard let self, let window else { return }
+                window.makeFirstResponder(self)
             }
         }
     }
 
-    override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
-        guard let press = presses.first, let key = press.key else {
-            super.pressesBegan(presses, with: event)
-            return
-        }
-        let input: String
-        switch key.keyCode {
-        case .keyboardUpArrow:
-            input = "up"
-        case .keyboardDownArrow:
-            input = "down"
-        case .keyboardLeftArrow:
-            input = "left"
-        case .keyboardRightArrow:
-            input = "right"
-        case .keyboardDeleteOrBackspace:
-            input = "delete"
-        case .keyboardEscape:
-            input = "escape"
-        case .keyboardReturnOrEnter:
-            input = "return"
-        case .keyboardSpacebar:
-            input = "space"
-        default:
-            input = key.charactersIgnoringModifiers.lowercased()
-        }
-        onKey?(ShortcutKey.fromUIKit(input: input, flags: key.modifierFlags))
+    override func keyDown(with event: NSEvent) {
+        onKey?(ShortcutKey.from(event: event))
     }
 }

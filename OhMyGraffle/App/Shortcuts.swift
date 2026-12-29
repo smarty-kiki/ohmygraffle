@@ -1,5 +1,5 @@
 import SwiftUI
-import UIKit
+import AppKit
 
 // MARK: - Modifiers
 
@@ -12,15 +12,6 @@ enum ShortcutModifier: String, Codable, Hashable, CaseIterable {
         case .option: return "⌥"
         case .shift: return "⇧"
         case .control: return "⌃"
-        }
-    }
-
-    var uiFlag: UIKeyModifierFlags {
-        switch self {
-        case .command: return .command
-        case .option: return .alternate
-        case .shift: return .shift
-        case .control: return .control
         }
     }
 }
@@ -55,45 +46,33 @@ struct ShortcutKey: Codable, Equatable, Hashable {
         return mods + name
     }
 
-    var uiInput: String {
-        switch input {
-        case "delete": return UIKeyCommand.inputDelete
-        case "return": return "\r"
-        case "escape": return UIKeyCommand.inputEscape
-        case "up": return UIKeyCommand.inputUpArrow
-        case "down": return UIKeyCommand.inputDownArrow
-        case "left": return UIKeyCommand.inputLeftArrow
-        case "right": return UIKeyCommand.inputRightArrow
-        case "space": return " "
-        default: return input
-        }
-    }
-
-    var uiFlags: UIKeyModifierFlags {
-        modifiers.reduce(UIKeyModifierFlags()) { $0.union($1.uiFlag) }
-    }
-
-    /// Build a normalized key from UIKit input + flags.
-    static func fromUIKit(input: String, flags: UIKeyModifierFlags) -> ShortcutKey {
+    /// 从 AppKit 键盘事件构造规范化快捷键（与输入法/Shift 产生的字符差异无关）。
+    static func from(event: NSEvent) -> ShortcutKey {
         var mods: Set<ShortcutModifier> = []
+        let flags = event.modifierFlags
         if flags.contains(.command) { mods.insert(.command) }
-        if flags.contains(.alternate) { mods.insert(.option) }
+        if flags.contains(.option) { mods.insert(.option) }
         if flags.contains(.shift) { mods.insert(.shift) }
         if flags.contains(.control) { mods.insert(.control) }
 
-        let normalized: String
-        switch input {
-        case UIKeyCommand.inputUpArrow: normalized = "up"
-        case UIKeyCommand.inputDownArrow: normalized = "down"
-        case UIKeyCommand.inputLeftArrow: normalized = "left"
-        case UIKeyCommand.inputRightArrow: normalized = "right"
-        case UIKeyCommand.inputDelete, "\u{8}": normalized = "delete"
-        case UIKeyCommand.inputEscape: normalized = "escape"
-        case "\r", "\n": normalized = "return"
-        case " ": normalized = "space"
-        default: normalized = input.lowercased()
+        let input: String
+        switch Int(event.keyCode) {
+        case 126: input = "up"
+        case 125: input = "down"
+        case 123: input = "left"
+        case 124: input = "right"
+        case 51, 117: input = "delete"
+        case 53: input = "escape"
+        case 36, 76: input = "return"
+        case 49: input = "space"
+        default:
+            if let chars = event.characters(byApplyingModifiers: []) ?? event.charactersIgnoringModifiers {
+                input = chars.lowercased()
+            } else {
+                input = ""
+            }
         }
-        return ShortcutKey(normalized, mods)
+        return ShortcutKey(input, mods)
     }
 }
 
@@ -185,7 +164,7 @@ final class ShortcutSettings {
     private static let defaultsKey = "OhMyGraffle.shortcuts.v1"
 
     var overrides: [String: ShortcutKey] = [:]
-    /// 每次修改自增，用于通知画布刷新 UIKeyCommand。
+    /// 每次修改自增，用于通知画布刷新快捷键（快捷键在事件处理时实时读取，此值用于触发界面刷新）。
     var revision: Int = 0
 
     init() {

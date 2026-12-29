@@ -1,4 +1,5 @@
 import SwiftUI
+import AppKit
 import UniformTypeIdentifiers
 import OhMyGraffleCore
 
@@ -46,9 +47,9 @@ struct ExportSheet: View {
         whiteBackground ? .white : .transparent
     }
 
-    private var previewImage: UIImage? {
+    private var previewImage: NSImage? {
         guard let cg = model.exportPreviewCGImage(area: exportArea, background: background) else { return nil }
-        return UIImage(cgImage: cg)
+        return NSImage(cgImage: cg, size: NSSize(width: cg.width, height: cg.height))
     }
 
     var body: some View {
@@ -90,7 +91,7 @@ struct ExportSheet: View {
                     ZStack {
                         CheckerboardBackground()
                         if let previewImage {
-                            Image(uiImage: previewImage)
+                            Image(nsImage: previewImage)
                                 .resizable()
                                 .scaledToFit()
                                 .padding(4)
@@ -117,9 +118,8 @@ struct ExportSheet: View {
                 }
             }
             .navigationTitle("导出 PNG")
-            .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
+                ToolbarItem(placement: .confirmationAction) {
                     Button("完成") { dismiss() }
                 }
             }
@@ -143,7 +143,6 @@ struct ExportSheet: View {
                 Text(errorMessage ?? "")
             }
         }
-        .presentationDetents([.large])
     }
 
     private func performExport() {

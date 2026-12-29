@@ -1,4 +1,5 @@
 import SwiftUI
+import AppKit
 import OhMyGraffleCore
 
 /// B7 小地图 / 缩略导航：显示全图缩略、其它位置与当前视口矩形；点按/拖动可移动视口。
@@ -57,7 +58,7 @@ struct MinimapView: View {
             context.stroke(Path(vr), with: .color(Color.accentColor), lineWidth: 1.5)
         }
         .frame(width: minimapWidth, height: minimapHeight)
-        .background(Color(uiColor: .systemBackground).opacity(0.92))
+        .background(Color(nsColor: .windowBackgroundColor).opacity(0.92))
         .clipShape(RoundedRectangle(cornerRadius: 10))
         .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.primary.opacity(0.12), lineWidth: 1))
         .shadow(color: .black.opacity(0.08), radius: 4, y: 1)
@@ -96,8 +97,12 @@ extension RGBAColor {
     }
 
     init(_ color: Color) {
-        var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
-        UIColor(color).getRed(&r, green: &g, blue: &b, alpha: &a)
-        self.init(red: Double(r), green: Double(g), blue: Double(b), alpha: Double(a))
+        let ns = NSColor(color).usingColorSpace(.sRGB) ?? NSColor.black
+        self.init(
+            red: Double(ns.redComponent),
+            green: Double(ns.greenComponent),
+            blue: Double(ns.blueComponent),
+            alpha: Double(ns.alphaComponent)
+        )
     }
 }

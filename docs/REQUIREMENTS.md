@@ -1,11 +1,11 @@
 # ohmygraffle — 定稿需求（2026-12-29）
 
-> OmniGraffle 的简化版：iOS 原生 Swift 实现，核心场景为**概念图 / 流程图**。
+> OmniGraffle 的简化版：macOS 原生 Swift（SwiftUI + AppKit）实现，核心场景为**概念图 / 流程图**。
 > 需求经与用户逐条确认，本文件为开发依据。
 
 ## 总体约束
 
-- iOS 原生 Swift（SwiftUI + UIKit/CoreGraphics），**中文界面**（不做英文）。
+- macOS 原生 Swift（SwiftUI + AppKit/CoreGraphics），**中文界面**（不做英文）。
 - **一个画布**，无限空间（上下左右无限延伸）；无多画布/画板。
 - 文件：原生格式 `.omnidraft`（唯一可打开/导入/保存的格式）；导出仅 `.omnidraft` 与 PNG。
 - 每次修改即自动保存（不做独立崩溃恢复）。
@@ -146,6 +146,6 @@
 ## 架构约定（实现说明）
 
 - `Core/`：`OhMyGraffleCore` Swift Package（纯 Foundation + CoreGraphics + CoreText），可在 macOS 上 `swift test`。
-- `OhMyGraffle/`：iOS App（SwiftUI 外壳 + UIKit 画布），依赖本地 Package `OhMyGraffleCore`。
+- `OhMyGraffle/`：macOS App（SwiftUI 外壳 + AppKit 画布），依赖本地 Package `OhMyGraffleCore`。
 - `.omnidraft`：单个 JSON 文件，顶层 `{format, version, document}`。
 - 撤销栈：`UndoHistory<OmniDocument>`，快照式 + 合并组（详见 `Core/Sources/OhMyGraffleCore/Editing/UndoHistory.swift`）。

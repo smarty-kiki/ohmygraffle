@@ -1,36 +1,36 @@
 import SwiftUI
-import UIKit
+import AppKit
 import OhMyGraffleCore
 
 // MARK: - SwiftUI wrapper
 
-struct CanvasContainer: UIViewRepresentable {
+struct CanvasContainer: NSViewRepresentable {
     let model: EditorModel
     let shortcutRevision: Int
     let editingActive: Bool
 
-    func makeUIView(context: Context) -> CanvasUIView {
-        let view = CanvasUIView()
+    func makeNSView(context: Context) -> CanvasNSView {
+        let view = CanvasNSView()
         view.model = model
         view.shortcutRevision = shortcutRevision
         view.updateEditingState(editing: editingActive)
         return view
     }
 
-    func updateUIView(_ uiView: CanvasUIView, context: Context) {
-        uiView.model = model
-        uiView.updateEditingState(editing: editingActive)
-        uiView.applyShortcutRevision(shortcutRevision)
-        uiView.setNeedsDisplay()
+    func updateNSView(_ nsView: CanvasNSView, context: Context) {
+        nsView.model = model
+        nsView.updateEditingState(editing: editingActive)
+        nsView.applyShortcutRevision(shortcutRevision)
+        nsView.needsDisplay = true
     }
 }
 
-// MARK: - Canvas view
+// MARK: - Canvas view (AppKit)
 
-final class CanvasUIView: UIView {
+final class CanvasNSView: NSView {
 
     weak var model: EditorModel? {
-        didSet { setNeedsDisplay() }
+        didSet { needsDisplay = true }
     }
 
     // MARK: Resize handles
@@ -71,17 +71,32 @@ final class CanvasUIView: UIView {
         case drawConnector(sourceID: UUID, startCanvas: CGPoint, currentCanvas: CGPoint, targetID: UUID?, targetSide: PortSide?)
     }
 
+    private enum ContextAction {
+        case editText(UUID)
+        case addLabel(UUID)
+        case editLabel(UUID)
+        case deleteLabel(UUID)
+        case duplicate, copy, cut, delete
+        case copyStyle, pasteStyle
+        case group, ungroup
+        case bringToFront, sendToBack
+        case paste, selectAll, zoomToFit
+    }
+
     private var drag: DragMode = .none
+    private var addToSelection = false
     private var pointerCanvas: CGPoint?
+    private var mouseDownPoint: CGPoint?
+    private var didDrag = false
+    private var trackingArea: NSTrackingArea?
     var shortcutRevision: Int = 0
     private var lastShortcutRevision: Int = 0
     private var wasEditing = false
-    private var activePinchScale: CGFloat = 1
 
-    // MARK: Init
+    // MARK: Init / view lifecycle
 
-    override init(frame: CGRect) {
-        super.init(frame: frame)
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
         commonInit()
     }
 
@@ -91,42 +106,40 @@ final class CanvasUIView: UIView {
     }
 
     private func commonInit() {
-        backgroundColor = .white
-        isOpaque = true
-        isMultipleTouchEnabled = true
-        contentMode = .redraw
-
-        let single = UITapGestureRecognizer(target: self, action: #selector(handleSingleTap(_:)))
-        let double = UITapGestureRecognizer(target: self, action: #selector(handleDoubleTap(_:)))
-        double.numberOfTapsRequired = 2
-        single.require(toFail: double)
-        addGestureRecognizer(single)
-        addGestureRecognizer(double)
-
-        let pinch = UIPinchGestureRecognizer(target: self, action: #selector(handlePinch(_:)))
-        pinch.delegate = self
-        addGestureRecognizer(pinch)
-
-        let twoPan = UIPanGestureRecognizer(target: self, action: #selector(handleTwoFingerPan(_:)))
-        twoPan.minimumNumberOfTouches = 2
-        twoPan.maximumNumberOfTouches = 2
-        twoPan.delegate = self
-        addGestureRecognizer(twoPan)
-
-        let onePan = UIPanGestureRecognizer(target: self, action: #selector(handleOneFingerPan(_:)))
-        onePan.minimumNumberOfTouches = 1
-        onePan.maximumNumberOfTouches = 1
-        onePan.delegate = self
-        addGestureRecognizer(onePan)
-
-        let menu = UIContextMenuInteraction(delegate: self)
-        addInteraction(menu)
+        wantsLayer = true
+        layer?.backgroundColor = NSColor.white.cgColor
     }
 
-    override var canBecomeFirstResponder: Bool { true }
+    override var isFlipped: Bool { true }
+    override var isOpaque: Bool { true }
+    override var acceptsFirstResponder: Bool { true }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
-    override func layoutSubviews() {
-        super.layoutSubviews()
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if window != nil {
+            window?.makeFirstResponder(self)
+        }
+        updateTrackingAreas()
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let trackingArea {
+            removeTrackingArea(trackingArea)
+        }
+        let area = NSTrackingArea(
+            rect: bounds,
+            options: [.activeInKeyWindow, .mouseMoved, .mouseEnteredAndExited, .inVisibleRect],
+            owner: self,
+            userInfo: nil
+        )
+        addTrackingArea(area)
+        trackingArea = area
+    }
+
+    override func layout() {
+        super.layout()
         if let model, bounds.size.width > 0, bounds.size.height > 0, model.viewSize != bounds.size {
             model.updateViewSize(bounds.size)
         }
@@ -135,22 +148,23 @@ final class CanvasUIView: UIView {
     func updateEditingState(editing: Bool) {
         if editing && !wasEditing {
             wasEditing = true
-            if isFirstResponder { resignFirstResponder() }
+            if window?.firstResponder === self {
+                window?.makeFirstResponder(nil)
+            }
         } else if !editing && wasEditing {
             wasEditing = false
-            if window != nil { becomeFirstResponder() }
-        } else if !editing && !wasEditing && window != nil && !isFirstResponder {
-            becomeFirstResponder()
+            if window != nil {
+                window?.makeFirstResponder(self)
+            }
+        } else if !editing && !wasEditing && window != nil, window?.firstResponder !== self {
+            window?.makeFirstResponder(self)
         }
     }
 
     func applyShortcutRevision(_ revision: Int) {
         guard revision != lastShortcutRevision else { return }
         lastShortcutRevision = revision
-        if isFirstResponder {
-            resignFirstResponder()
-            becomeFirstResponder()
-        }
+        needsDisplay = true
     }
 
     // MARK: Coordinate conversion
@@ -171,10 +185,25 @@ final class CanvasUIView: UIView {
         return CGRect(x: origin.x, y: origin.y, width: r.width * zoom, height: r.height * zoom)
     }
 
+    private func fillRoundedRect(_ ctx: CGContext, _ rect: CGRect, radius: CGFloat, fill: NSColor?, stroke: NSColor?, lineWidth: CGFloat = 1) {
+        let path = CGPath(roundedRect: rect, cornerWidth: min(radius, rect.width / 2), cornerHeight: min(radius, rect.height / 2), transform: nil)
+        if let fill {
+            ctx.setFillColor(fill.cgColor)
+            ctx.addPath(path)
+            ctx.fillPath()
+        }
+        if let stroke {
+            ctx.setStrokeColor(stroke.cgColor)
+            ctx.setLineWidth(lineWidth)
+            ctx.addPath(path)
+            ctx.strokePath()
+        }
+    }
+
     // MARK: Drawing
 
-    override func draw(_ rect: CGRect) {
-        guard let ctx = UIGraphicsGetCurrentContext(), let model else { return }
+    override func draw(_ dirtyRect: NSRect) {
+        guard let ctx = NSGraphicsContext.current?.cgContext, let model else { return }
         let zoom = model.zoom
         let pan = model.pan
 
@@ -250,7 +279,7 @@ final class CanvasUIView: UIView {
 
     private func drawSelectionOverlay(_ ctx: CGContext, model: EditorModel, resolved: [UUID: ResolvedConnector]) {
         let zoom = model.zoom
-        let blue = UIColor.systemBlue
+        let blue = NSColor.systemBlue
 
         for id in model.selection {
             if let connector = model.document.connector(withID: id), let r = resolved[id], r.points.count > 1 {
@@ -274,7 +303,7 @@ final class CanvasUIView: UIView {
                         let vp = toView(p)
                         let isSelected = model.selectedWaypoint == WaypointRef(connectorID: id, index: i + 1)
                         let handle = CGRect(x: vp.x - 6, y: vp.y - 6, width: 12, height: 12)
-                        ctx.setFillColor((isSelected ? blue : UIColor.white).cgColor)
+                        ctx.setFillColor((isSelected ? blue : NSColor.white).cgColor)
                         ctx.fill(handle)
                         ctx.setStrokeColor(blue.cgColor)
                         ctx.setLineWidth(1.5)
@@ -303,7 +332,7 @@ final class CanvasUIView: UIView {
         // Resize handles (G2 / F3)
         if let bounds = selectionHandleBounds(resolved: resolved), bounds.width > 0, bounds.height > 0 {
             let vr = viewRect(bounds)
-            if model.selection.count > 1 || model.selectedGroups.isEmpty == false {
+            if model.selection.count > 1 || !model.selectedGroups.isEmpty {
                 ctx.saveGState()
                 ctx.setStrokeColor(blue.withAlphaComponent(0.7).cgColor)
                 ctx.setLineWidth(1)
@@ -315,14 +344,7 @@ final class CanvasUIView: UIView {
                 let p = CGPoint(x: vr.minX + vr.width * kind.unit.x, y: vr.minY + vr.height * kind.unit.y)
                 let size: CGFloat = 10
                 let r = CGRect(x: p.x - size / 2, y: p.y - size / 2, width: size, height: size)
-                let path = UIBezierPath(roundedRect: r, cornerRadius: 2).cgPath
-                ctx.setFillColor(UIColor.white.cgColor)
-                ctx.addPath(path)
-                ctx.fillPath()
-                ctx.setStrokeColor(blue.cgColor)
-                ctx.setLineWidth(1.5)
-                ctx.addPath(path)
-                ctx.strokePath()
+                fillRoundedRect(ctx, r, radius: 2, fill: .white, stroke: blue, lineWidth: 1.5)
             }
         }
     }
@@ -331,41 +353,35 @@ final class CanvasUIView: UIView {
         switch drag {
         case .marquee(let start, let current):
             let r = CGRect(x: min(start.x, current.x), y: min(start.y, current.y), width: abs(current.x - start.x), height: abs(current.y - start.y))
-            ctx.setFillColor(UIColor.systemBlue.withAlphaComponent(0.08).cgColor)
+            ctx.setFillColor(NSColor.systemBlue.withAlphaComponent(0.08).cgColor)
             ctx.fill(r)
-            ctx.setStrokeColor(UIColor.systemBlue.cgColor)
+            ctx.setStrokeColor(NSColor.systemBlue.cgColor)
             ctx.setLineWidth(1)
             ctx.stroke(r)
 
-        case .drawShape(let kind, let startCanvas, let currentCanvas):
+        case .drawShape(_, let startCanvas, let currentCanvas):
             let a = toView(startCanvas)
             let b = toView(currentCanvas)
             let r = CGRect(x: min(a.x, b.x), y: min(a.y, b.y), width: max(2, abs(b.x - a.x)), height: max(2, abs(b.y - a.y)))
             ctx.saveGState()
-            ctx.setFillColor(UIColor.systemBlue.withAlphaComponent(0.1).cgColor)
+            ctx.setFillColor(NSColor.systemBlue.withAlphaComponent(0.1).cgColor)
             ctx.fill(r)
-            ctx.setStrokeColor(UIColor.systemBlue.cgColor)
+            ctx.setStrokeColor(NSColor.systemBlue.cgColor)
             ctx.setLineWidth(1.5)
             ctx.setLineDash(phase: 0, lengths: [5, 4])
             ctx.stroke(r)
             ctx.restoreGState()
-            _ = kind
 
         case .drawConnector(let sourceID, _, let currentCanvas, let targetID, let targetSide):
-            // Highlight source shape
             if let source = model.document.shape(withID: sourceID) {
                 let vr = viewRect(source.frame)
-                ctx.setStrokeColor(UIColor.systemBlue.cgColor)
+                ctx.setStrokeColor(NSColor.systemBlue.cgColor)
                 ctx.setLineWidth(2)
                 ctx.stroke(vr)
-                // Preview line from start touch point to current pointer
-                let startView = toView(currentCanvas)
-                _ = startView
-                let srcAnchor = source.frame.center
-                let from = toView(srcAnchor)
+                let from = toView(source.frame.center)
                 let to = toView(currentCanvas)
                 ctx.saveGState()
-                ctx.setStrokeColor(UIColor.systemBlue.withAlphaComponent(0.8).cgColor)
+                ctx.setStrokeColor(NSColor.systemBlue.withAlphaComponent(0.8).cgColor)
                 ctx.setLineWidth(1.5)
                 ctx.setLineDash(phase: 0, lengths: [6, 4])
                 ctx.move(to: from)
@@ -376,17 +392,16 @@ final class CanvasUIView: UIView {
             // Highlight potential target (E8)
             if let targetID, let target = model.document.shape(withID: targetID) {
                 let vr = viewRect(target.frame)
-                ctx.setStrokeColor(UIColor.systemGreen.cgColor)
+                ctx.setStrokeColor(NSColor.systemGreen.cgColor)
                 ctx.setLineWidth(2.5)
                 ctx.stroke(vr)
-                // Connection point candidates on target sides
                 for side in PortSide.allCases {
                     let anchor = ConnectionPointCalculator.anchors(in: target.frame, side: side, count: 1)[0]
                     let vp = toView(anchor)
                     let dot = CGRect(x: vp.x - 4, y: vp.y - 4, width: 8, height: 8)
-                    ctx.setFillColor((side == targetSide ? UIColor.systemGreen : UIColor.white).cgColor)
+                    ctx.setFillColor((side == targetSide ? NSColor.systemGreen : NSColor.white).cgColor)
                     ctx.fillEllipse(in: dot)
-                    ctx.setStrokeColor(UIColor.systemGreen.cgColor)
+                    ctx.setStrokeColor(NSColor.systemGreen.cgColor)
                     ctx.setLineWidth(1.5)
                     ctx.strokeEllipse(in: dot)
                 }
@@ -401,7 +416,7 @@ final class CanvasUIView: UIView {
     private func drawSnapGuides(_ ctx: CGContext, model: EditorModel) {
         guard !model.snapGuides.isEmpty else { return }
         ctx.saveGState()
-        ctx.setStrokeColor(UIColor.systemPink.cgColor)
+        ctx.setStrokeColor(NSColor.systemPink.cgColor)
         ctx.setLineWidth(1)
         for guide in model.snapGuides {
             ctx.move(to: toView(guide.from))
@@ -416,7 +431,7 @@ final class CanvasUIView: UIView {
         let zoom = model.zoom
         let pan = model.pan
 
-        ctx.setFillColor(UIColor.systemBackground.withAlphaComponent(0.92).cgColor)
+        ctx.setFillColor(NSColor.windowBackgroundColor.withAlphaComponent(0.92).cgColor)
         ctx.fill(CGRect(x: 0, y: 0, width: bounds.width, height: thickness))
         ctx.fill(CGRect(x: 0, y: 0, width: thickness, height: bounds.height))
 
@@ -428,10 +443,10 @@ final class CanvasUIView: UIView {
         }
 
         let attrs: [NSAttributedString.Key: Any] = [
-            .font: UIFont.systemFont(ofSize: 9),
-            .foregroundColor: UIColor.secondaryLabel
+            .font: NSFont.systemFont(ofSize: 9),
+            .foregroundColor: NSColor.secondaryLabelColor
         ]
-        ctx.setStrokeColor(UIColor.separator.cgColor)
+        ctx.setStrokeColor(NSColor.separatorColor.cgColor)
         ctx.setLineWidth(1)
 
         var x = floor(pan.x / step) * step
@@ -460,7 +475,7 @@ final class CanvasUIView: UIView {
             y += step
         }
 
-        ctx.setStrokeColor(UIColor.separator.cgColor)
+        ctx.setStrokeColor(NSColor.separatorColor.cgColor)
         ctx.move(to: CGPoint(x: 0, y: thickness))
         ctx.addLine(to: CGPoint(x: bounds.width, y: thickness))
         ctx.move(to: CGPoint(x: thickness, y: 0))
@@ -472,15 +487,13 @@ final class CanvasUIView: UIView {
         guard let p = pointerCanvas else { return }
         let text = String(format: "x: %.0f   y: %.0f", p.x, p.y)
         let attrs: [NSAttributedString.Key: Any] = [
-            .font: UIFont.monospacedDigitSystemFont(ofSize: 11, weight: .regular),
-            .foregroundColor: UIColor.secondaryLabel
+            .font: NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .regular),
+            .foregroundColor: NSColor.secondaryLabelColor
         ]
         let size = (text as NSString).size(withAttributes: attrs)
         let origin = CGPoint(x: 28, y: bounds.height - size.height - 10)
         let bg = CGRect(x: origin.x - 6, y: origin.y - 3, width: size.width + 12, height: size.height + 6)
-        ctx.setFillColor(UIColor.systemBackground.withAlphaComponent(0.85).cgColor)
-        ctx.addPath(UIBezierPath(roundedRect: bg, cornerRadius: 4).cgPath)
-        ctx.fillPath()
+        fillRoundedRect(ctx, bg, radius: 4, fill: NSColor.windowBackgroundColor.withAlphaComponent(0.85), stroke: nil)
         (text as NSString).draw(at: origin, withAttributes: attrs)
     }
 
@@ -494,7 +507,7 @@ final class CanvasUIView: UIView {
             let vr = viewRect(bounds)
             for kind in HandleKind.allCases {
                 let p = CGPoint(x: vr.minX + vr.width * kind.unit.x, y: vr.minY + vr.height * kind.unit.y)
-                if p.distance(to: viewPoint) <= 16 {
+                if p.distance(to: viewPoint) <= 12 {
                     return .handle(kind)
                 }
             }
@@ -506,7 +519,7 @@ final class CanvasUIView: UIView {
             guard let connector = model.document.connector(withID: id),
                   case .orthogonalManual(let waypoints) = connector.routing else { continue }
             for (i, p) in waypoints.enumerated() {
-                if toView(p).distance(to: viewPoint) <= 14 {
+                if toView(p).distance(to: viewPoint) <= 12 {
                     return .waypoint(WaypointRef(connectorID: id, index: i + 1))
                 }
             }
@@ -530,7 +543,7 @@ final class CanvasUIView: UIView {
                 }
             case .group(let group):
                 if model.groupStack.contains(group.id) {
-                    if let inner = hit(in: group.children.reversed(), at: canvasPoint, viewPoint: viewPoint, resolved: resolved, model: model) {
+                    if let inner = hitInGroup(group, at: canvasPoint, model: model, resolved: resolved) {
                         return inner
                     }
                 } else if let frame = DocumentEditing.frame(of: group.id, in: model.document, resolved: resolved),
@@ -555,21 +568,27 @@ final class CanvasUIView: UIView {
         return .none
     }
 
-    private func hit(in list: ReversedCollection<[Graphic]>, at canvasPoint: CGPoint, viewPoint: CGPoint, resolved: [UUID: ResolvedConnector], model: EditorModel) -> HitResult? {
-        for graphic in list {
+    private func hitInGroup(_ group: GroupObject, at canvasPoint: CGPoint, model: EditorModel, resolved: [UUID: ResolvedConnector]) -> HitResult? {
+        for graphic in group.children.reversed() {
             switch graphic {
             case .shape(let shape):
                 if shape.frame.expanded(by: 2 / model.zoom).contains(canvasPoint) { return .shape(shape.id) }
-            case .group(let group):
-                if model.groupStack.contains(group.id) {
-                    if let inner = hit(in: group.children.reversed(), at: canvasPoint, viewPoint: viewPoint, resolved: resolved, model: model) { return inner }
-                } else if let frame = DocumentEditing.frame(of: group.id, in: model.document, resolved: resolved), frame.expanded(by: 2 / model.zoom).contains(canvasPoint) {
-                    return .shape(group.id)
+            case .group(let sub):
+                if model.groupStack.contains(sub.id) {
+                    if let inner = hitInGroup(sub, at: canvasPoint, model: model, resolved: resolved) { return inner }
+                } else if let frame = DocumentEditing.frame(of: sub.id, in: model.document, resolved: resolved),
+                          frame.expanded(by: 2 / model.zoom).contains(canvasPoint) {
+                    return .shape(sub.id)
                 }
             case .connector(let connector):
                 guard let r = resolved[connector.id] else { continue }
                 let tolerance = max(8, 10 / model.zoom)
                 if PolylineMath.distance(from: canvasPoint, toPolyline: r.points) <= tolerance { return .connector(connector.id) }
+                if let label = connector.label {
+                    let anchor = ConnectionResolver.labelAnchor(for: r, position: label.position)
+                    let lb = DocumentRenderer.labelBounds(for: label, anchor: anchor).expanded(by: 4 / model.zoom)
+                    if lb.contains(canvasPoint) { return .connector(connector.id) }
+                }
             }
         }
         return nil
@@ -621,14 +640,13 @@ final class CanvasUIView: UIView {
 
     // MARK: Taps
 
-    @objc private func handleSingleTap(_ gesture: UITapGestureRecognizer) {
+    private func handleTap(at vp: CGPoint) {
         guard let model else { return }
-        let vp = gesture.location(in: self)
         let cp = toCanvas(vp)
 
         if model.eyedropperActive {
             if let id = shapeHit(at: vp) {
-                if model.eyedropperPick(shapeID: id) { setNeedsDisplay(); return }
+                if model.eyedropperPick(shapeID: id) { needsDisplay = true; return }
             } else {
                 model.eyedropperActive = false
             }
@@ -644,7 +662,7 @@ final class CanvasUIView: UIView {
             if let id = model.addShape(kind: .textBlock, frame: rect) {
                 model.beginTextEditing(shapeID: id)
             }
-            setNeedsDisplay()
+            needsDisplay = true
             return
         case .shape:
             switch hit(at: vp) {
@@ -658,9 +676,10 @@ final class CanvasUIView: UIView {
                 }
                 let rect = CGRect(x: cp.x - size.width / 2, y: cp.y - size.height / 2, width: size.width, height: size.height)
                 model.addShape(kind: model.shapeToolKind.shapeKind, frame: rect)
-            default: break
+            default:
+                break
             }
-            setNeedsDisplay()
+            needsDisplay = true
             return
         case .connector, .hand:
             break
@@ -671,21 +690,20 @@ final class CanvasUIView: UIView {
         if model.tool == .select {
             switch hit(at: vp) {
             case .shape(let id):
-                model.select(id)
+                model.select(id, toggle: addToSelection)
             case .connector(let id):
-                model.select(id)
+                model.select(id, toggle: addToSelection)
             case .none:
-                model.clearSelection()
+                if !addToSelection { model.clearSelection() }
             default:
                 break
             }
         }
-        setNeedsDisplay()
+        needsDisplay = true
     }
 
-    @objc private func handleDoubleTap(_ gesture: UITapGestureRecognizer) {
+    private func handleDoubleTap(at vp: CGPoint) {
         guard let model else { return }
-        let vp = gesture.location(in: self)
         switch hit(at: vp) {
         case .shape(let id):
             if model.document.group(withID: id) != nil {
@@ -694,68 +712,116 @@ final class CanvasUIView: UIView {
                 model.beginTextEditing(shapeID: id)
             }
         case .connector(let id):
-            model.beginLabelEditing(connectorID: id)
+            if let connector = model.document.connector(withID: id), case .orthogonalManual = connector.routing {
+                // E5 加折点：手工正交折线双击添加折点
+                model.select(id)
+                model.addWaypoint(to: id, near: toCanvas(vp))
+            } else {
+                // E7 自动优化正交折线：双击编辑/添加文字标签（吸附到三个正式位置）
+                model.beginLabelEditing(connectorID: id)
+            }
         case .none:
             model.zoomBy(1.5, anchorViewPoint: vp)
         default:
             break
         }
-        setNeedsDisplay()
+        needsDisplay = true
     }
 
-    // MARK: Pinch / pan gestures
+    // MARK: Mouse events
 
-    @objc private func handlePinch(_ gesture: UIPinchGestureRecognizer) {
+    override func mouseDown(with event: NSEvent) {
         guard let model else { return }
-        switch gesture.state {
-        case .began, .changed:
-            let anchor = gesture.location(in: self)
-            let factor = gesture.scale
-            gesture.scale = 1
-            if factor.isFinite && factor > 0 {
-                model.zoomBy(factor, anchorViewPoint: anchor)
-                setNeedsDisplay()
-            }
-        default:
-            break
+        window?.makeFirstResponder(self)
+        let vp = convert(event.locationInWindow, from: nil)
+        if event.clickCount == 2 {
+            drag = .none
+            model.snapGuides = []
+            handleDoubleTap(at: vp)
+            return
         }
+        if model.textEditTarget != nil {
+            model.commitTextEditing()
+        }
+        mouseDownPoint = vp
+        didDrag = false
+        addToSelection = event.modifierFlags.contains(.shift)
+        pointerCanvas = toCanvas(vp)
+        beginDrag(at: vp)
+        needsDisplay = true
     }
 
-    @objc private func handleTwoFingerPan(_ gesture: UIPanGestureRecognizer) {
+    override func mouseDragged(with event: NSEvent) {
         guard let model else { return }
-        let t = gesture.translation(in: self)
-        gesture.setTranslation(.zero, in: self)
-        model.pan = CGPoint(x: model.pan.x - t.x / model.zoom, y: model.pan.y - t.y / model.zoom)
-        setNeedsDisplay()
+        let vp = convert(event.locationInWindow, from: nil)
+        if let down = mouseDownPoint, !didDrag, hypot(vp.x - down.x, vp.y - down.y) > 3 {
+            didDrag = true
+        }
+        pointerCanvas = toCanvas(vp)
+        if didDrag {
+            updateDrag(at: vp, canvasPoint: toCanvas(vp))
+        }
+        _ = model
+        needsDisplay = true
     }
 
-    // MARK: One finger pan (editing gestures)
-
-    @objc private func handleOneFingerPan(_ gesture: UIPanGestureRecognizer) {
+    override func mouseUp(with event: NSEvent) {
         guard let model else { return }
-        let vp = gesture.location(in: self)
-        switch gesture.state {
-        case .began:
-            if model.textEditTarget != nil {
-                model.commitTextEditing()
-            }
-            pointerCanvas = toCanvas(vp)
-            beginDrag(at: vp)
-        case .changed:
-            let cp = toCanvas(vp)
-            pointerCanvas = cp
-            updateDrag(at: vp, canvasPoint: cp)
-        case .ended:
-            let cp = toCanvas(vp)
+        let vp = convert(event.locationInWindow, from: nil)
+        let cp = toCanvas(vp)
+        if didDrag {
             endDrag(at: vp, canvasPoint: cp, cancelled: false)
-        case .cancelled, .failed:
-            let cp = toCanvas(vp)
-            endDrag(at: vp, canvasPoint: cp, cancelled: true)
-        default:
-            break
+        } else {
+            drag = .none
+            model.snapGuides = []
+            pointerCanvas = nil
+            handleTap(at: vp)
         }
-        setNeedsDisplay()
+        mouseDownPoint = nil
+        didDrag = false
+        needsDisplay = true
     }
+
+    override func mouseMoved(with event: NSEvent) {
+        let vp = convert(event.locationInWindow, from: nil)
+        pointerCanvas = toCanvas(vp)
+        needsDisplay = true
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        pointerCanvas = nil
+        needsDisplay = true
+    }
+
+    override func scrollWheel(with event: NSEvent) {
+        guard let model else {
+            super.scrollWheel(with: event)
+            return
+        }
+        if event.modifierFlags.contains(.command) {
+            let factor = 1 + event.scrollingDeltaY * 0.01
+            if factor > 0.1, factor.isFinite {
+                model.zoomBy(factor, anchorViewPoint: convert(event.locationInWindow, from: nil))
+            }
+        } else {
+            let dx = event.scrollingDeltaX
+            let dy = event.scrollingDeltaY
+            model.pan = CGPoint(x: model.pan.x - dx / model.zoom, y: model.pan.y - dy / model.zoom)
+        }
+        needsDisplay = true
+    }
+
+    override func magnify(with event: NSEvent) {
+        guard let model else { return }
+        let anchor = convert(event.locationInWindow, from: nil)
+        let factor = 1 + event.magnification
+        if factor > 0.1 {
+            model.zoomBy(factor, anchorViewPoint: anchor)
+        }
+        needsDisplay = true
+    }
+
+    // MARK: Drag state machine
 
     private func beginDrag(at vp: CGPoint) {
         guard let model else { return }
@@ -775,6 +841,11 @@ final class CanvasUIView: UIView {
                 if model.eyedropperActive {
                     if model.eyedropperPick(shapeID: id) { drag = .none; return }
                 }
+                if addToSelection {
+                    model.select(id, toggle: true)
+                    drag = .none
+                    return
+                }
                 if !model.selection.contains(id) { model.select(id) }
                 model.selectedWaypoint = nil
                 let ids = DocumentEditing.topLevelSelection(model.selection, in: model.document)
@@ -782,7 +853,11 @@ final class CanvasUIView: UIView {
                 let key = "drag-" + ids.map(\.uuidString).sorted().joined(separator: ",")
                 drag = .moveSelection(ids: ids, startCanvas: cp, bbox: bbox, lastDelta: .zero, mergeKey: key)
             case .connector(let id):
-                if !model.selection.contains(id) { model.select(id) }
+                if addToSelection {
+                    model.select(id, toggle: true)
+                } else if !model.selection.contains(id) {
+                    model.select(id)
+                }
                 drag = .none
             case .none:
                 drag = .marquee(startView: vp, currentView: vp)
@@ -824,7 +899,7 @@ final class CanvasUIView: UIView {
 
         case .resizeHandle(let handle, let shapeID, let scaleIDs, let originalBounds, let currentBounds, let startCanvas):
             let delta = CGSize(width: cp.x - startCanvas.x, height: cp.y - startCanvas.y)
-            var newRect = resizedRect(from: originalBounds, handle: handle, delta: delta)
+            let newRect = resizedRect(from: originalBounds, handle: handle, delta: delta)
             if let shapeID {
                 model.resizeShape(id: shapeID, to: newRect, mergeKey: "resize-\(shapeID.uuidString)")
             } else {
@@ -869,7 +944,7 @@ final class CanvasUIView: UIView {
         guard !cancelled else { return }
 
         switch drag {
-        case .marquee(let start, let current):
+        case .marquee(let start, _):
             let a = toCanvas(start)
             let b = cp
             let rect = CGRect(x: min(a.x, b.x), y: min(a.y, b.y), width: abs(b.x - a.x), height: abs(b.y - a.y))
@@ -884,7 +959,6 @@ final class CanvasUIView: UIView {
         case .drawShape(let kind, let startCanvas, _):
             var rect = CGRect(x: min(startCanvas.x, cp.x), y: min(startCanvas.y, cp.y), width: abs(cp.x - startCanvas.x), height: abs(cp.y - startCanvas.y))
             if rect.width < 8 && rect.height < 8 {
-                // Tap-like drag: default size centered at start.
                 let size: CGSize
                 switch kind {
                 case .textBlock: size = CGSize(width: 120, height: 36)
@@ -1063,69 +1137,56 @@ final class CanvasUIView: UIView {
 
     // MARK: Keyboard shortcuts (I1–I4)
 
-    override var keyCommands: [UIKeyCommand]? {
-        guard let model else { return nil }
-        if model.textEditTarget != nil { return nil }
-        var commands: [UIKeyCommand] = []
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        guard let model else { return super.performKeyEquivalent(with: event) }
+        if model.textEditTarget != nil { return super.performKeyEquivalent(with: event) }
+        let key = ShortcutKey.from(event: event)
+        if let command = model.shortcuts.command(for: key) {
+            execute(command)
+            return true
+        }
+        return super.performKeyEquivalent(with: event)
+    }
 
-        for command in ShortcutCommand.allCases {
-            let key = model.shortcuts.key(for: command)
-            commands.append(makeKeyCommand(key: key, title: command.title))
-            for alias in command.aliases {
-                commands.append(makeKeyCommand(key: alias, title: command.title))
+    override func keyDown(with event: NSEvent) {
+        guard let model else { super.keyDown(with: event); return }
+        if model.textEditTarget != nil { super.keyDown(with: event); return }
+        let key = ShortcutKey.from(event: event)
+        if key.modifiers.isEmpty {
+            switch key.input {
+            case "up":
+                model.nudgeSelection(dx: 0, dy: -EditorModel.nudgeStep)
+                needsDisplay = true
+                return
+            case "down":
+                model.nudgeSelection(dx: 0, dy: EditorModel.nudgeStep)
+                needsDisplay = true
+                return
+            case "left":
+                model.nudgeSelection(dx: -EditorModel.nudgeStep, dy: 0)
+                needsDisplay = true
+                return
+            case "right":
+                model.nudgeSelection(dx: EditorModel.nudgeStep, dy: 0)
+                needsDisplay = true
+                return
+            case "escape":
+                if !model.groupStack.isEmpty {
+                    model.exitGroup()
+                } else {
+                    model.clearSelection()
+                }
+                needsDisplay = true
+                return
+            default:
+                break
             }
         }
-
-        // Arrow keys nudge (fixed)
-        for input in [UIKeyCommand.inputUpArrow, UIKeyCommand.inputDownArrow, UIKeyCommand.inputLeftArrow, UIKeyCommand.inputRightArrow] {
-            let cmd = UIKeyCommand(title: "方向键移动", action: #selector(handleArrowKey(_:)), input: input, modifierFlags: [])
-            cmd.wantsPriorityOverSystemBehavior = true
-            commands.append(cmd)
+        if let command = model.shortcuts.command(for: key) {
+            execute(command)
+            return
         }
-        // Backspace alias for delete
-        let backspace = UIKeyCommand(title: "删除", action: #selector(handleShortcutKey(_:)), input: "\u{8}", modifierFlags: [])
-        commands.append(backspace)
-        // Escape: exit group / clear selection
-        let escape = UIKeyCommand(title: "返回上一层 / 取消选择", action: #selector(handleEscapeKey(_:)), input: UIKeyCommand.inputEscape, modifierFlags: [])
-        commands.append(escape)
-
-        return commands
-    }
-
-    private func makeKeyCommand(key: ShortcutKey, title: String) -> UIKeyCommand {
-        let command = UIKeyCommand(title: title, action: #selector(handleShortcutKey(_:)), input: key.uiInput, modifierFlags: key.uiFlags)
-        command.discoverabilityTitle = "\(title)  \(key.display)"
-        return command
-    }
-
-    @objc private func handleShortcutKey(_ sender: UIKeyCommand) {
-        guard let model, let input = sender.input else { return }
-        let key = ShortcutKey.fromUIKit(input: input, flags: sender.modifierFlags)
-        guard let command = model.shortcuts.command(for: key) else { return }
-        execute(command)
-    }
-
-    @objc private func handleArrowKey(_ sender: UIKeyCommand) {
-        guard let model else { return }
-        let step = EditorModel.nudgeStep
-        switch sender.input {
-        case UIKeyCommand.inputUpArrow: model.nudgeSelection(dx: 0, dy: -step)
-        case UIKeyCommand.inputDownArrow: model.nudgeSelection(dx: 0, dy: step)
-        case UIKeyCommand.inputLeftArrow: model.nudgeSelection(dx: -step, dy: 0)
-        case UIKeyCommand.inputRightArrow: model.nudgeSelection(dx: step, dy: 0)
-        default: break
-        }
-        setNeedsDisplay()
-    }
-
-    @objc private func handleEscapeKey(_ sender: UIKeyCommand) {
-        guard let model else { return }
-        if !model.groupStack.isEmpty {
-            model.exitGroup()
-        } else {
-            model.clearSelection()
-        }
-        setNeedsDisplay()
+        super.keyDown(with: event)
     }
 
     private func execute(_ command: ShortcutCommand) {
@@ -1156,103 +1217,161 @@ final class CanvasUIView: UIView {
         case .bringToFront: model.reorderSelection(.bringToFront)
         case .sendToBack: model.reorderSelection(.sendToBack)
         }
-        setNeedsDisplay()
+        needsDisplay = true
     }
-}
 
-// MARK: - Gesture simultaneous recognition
+    // MARK: Context menu (right click)
 
-extension CanvasUIView: UIGestureRecognizerDelegate {
-    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool {
-        let pair = [gestureRecognizer, otherGestureRecognizer]
-        let isPinch = pair.contains { $0 is UIPinchGestureRecognizer }
-        let panCount = pair.filter { $0 is UIPanGestureRecognizer }.count
-        if isPinch && panCount == 1 {
-            if let pan = pair.compactMap({ $0 as? UIPanGestureRecognizer }).first {
-                return pan.minimumNumberOfTouches >= 2
-            }
-        }
-        return false
-    }
-}
-
-// MARK: - Context menu (long press / right click)
-
-extension CanvasUIView: UIContextMenuInteractionDelegate {
-    func contextMenuInteraction(_ interaction: UIContextMenuInteraction, configurationForMenuAtLocation location: CGPoint) -> UIContextMenuConfiguration? {
+    override func menu(for event: NSEvent) -> NSMenu? {
         guard let model else { return nil }
-        let result = hit(at: location)
+        let vp = convert(event.locationInWindow, from: nil)
+        let result = hit(at: vp)
         switch result {
         case .shape(let id), .connector(let id):
-            if !model.selection.contains(id) { model.select(id) }
+            if !model.selection.contains(id) {
+                model.select(id)
+                needsDisplay = true
+            }
         default:
             break
         }
-        let actions = buildContextMenuActions(model: model, hit: result)
-        guard !actions.isEmpty else { return nil }
-        return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { _ in
-            UIMenu(title: "", children: actions)
-        }
+        return buildContextMenu(model: model, hit: result)
     }
 
-    private func buildContextMenuActions(model: EditorModel, hit: HitResult) -> [UIMenuElement] {
-        var items: [UIMenuElement] = []
-        let hasSelection = !model.selection.isEmpty
+    private func buildContextMenu(model: EditorModel, hit: HitResult) -> NSMenu? {
+        let menu = NSMenu()
+        menu.autoenablesItems = false
 
+        func add(_ title: String, _ action: ContextAction, enabled: Bool = true) {
+            let item = NSMenuItem(title: title, action: #selector(handleContextMenuAction(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = action
+            item.isEnabled = enabled
+            menu.addItem(item)
+        }
+        func separator() {
+            menu.addItem(.separator())
+        }
+
+        let hasSelection = !model.selection.isEmpty
         if hasSelection {
             if let shapeID = model.selection.first(where: { model.document.shape(withID: $0) != nil }) {
-                items.append(UIAction(title: "编辑文字", image: UIImage(systemName: "pencil")) { [weak self] _ in
-                    model.beginTextEditing(shapeID: shapeID)
-                    self?.window?.endEditing(true)
-                })
+                add("编辑文字", .editText(shapeID))
             }
             if let connectorID = model.selection.first(where: { model.document.connector(withID: $0) != nil }) {
                 if let connector = model.document.connector(withID: connectorID) {
                     if connector.label == nil {
-                        items.append(UIAction(title: "添加文字标签", image: UIImage(systemName: "tag")) { _ in
-                            model.beginLabelEditing(connectorID: connectorID)
-                        })
+                        add("添加文字标签", .addLabel(connectorID))
                     } else {
-                        items.append(UIAction(title: "编辑文字标签", image: UIImage(systemName: "tag")) { _ in
-                            model.beginLabelEditing(connectorID: connectorID)
-                        })
-                        items.append(UIAction(title: "删除文字标签", image: UIImage(systemName: "tag.slash")) { _ in
-                            model.selection = [connectorID]
-                            model.removeConnectorLabel()
-                        })
+                        add("编辑文字标签", .editLabel(connectorID))
+                        add("删除文字标签", .deleteLabel(connectorID))
                     }
                 }
             }
-            items.append(UIAction(title: "复制克隆  D", image: UIImage(systemName: "plus.square.on.square")) { _ in
-                model.duplicateSelection()
-            })
-            items.append(UIAction(title: "复制", image: UIImage(systemName: "doc.on.doc")) { _ in model.copySelection() })
-            items.append(UIAction(title: "剪切", image: UIImage(systemName: "scissors")) { _ in model.cutSelection() })
-            items.append(UIAction(title: "删除", image: UIImage(systemName: "trash")) { _ in model.deleteSelection() })
-
-            if model.editableShapeIDs.isEmpty == false {
-                items.append(UIAction(title: "复制样式", image: UIImage(systemName: "paintbrush")) { _ in model.copyStyle() })
-                if model.canPasteStyle {
-                    items.append(UIAction(title: "粘贴样式", image: UIImage(systemName: "paintbrush.pointed")) { _ in model.pasteStyle() })
-                }
+            separator()
+            add("复制克隆  D", .duplicate)
+            add("复制  ⌘C", .copy)
+            add("剪切  ⌘X", .cut)
+            add("删除  ⌫", .delete)
+            separator()
+            if !model.editableShapeIDs.isEmpty {
+                add("复制样式", .copyStyle)
             }
-            if model.selectedConnectors.isEmpty == false, model.canPasteStyle {
-                items.append(UIAction(title: "粘贴样式", image: UIImage(systemName: "paintbrush.pointed")) { _ in model.pasteStyle() })
-            }
-
-            items.append(UIAction(title: "创建分组", image: UIImage(systemName: "square.on.square.dashed")) { _ in model.groupSelection() })
+            add("粘贴样式", .pasteStyle, enabled: model.canPasteStyle)
+            separator()
+            add("创建分组  ⌘G", .group)
             if model.canUngroup {
-                items.append(UIAction(title: "解散分组", image: UIImage(systemName: "square.on.square")) { _ in model.ungroupSelection() })
+                add("解散分组  ⇧⌘G", .ungroup)
             }
-            items.append(UIAction(title: "置顶", image: UIImage(systemName: "square.3.layers.3d.top.filled")) { _ in model.reorderSelection(.bringToFront) })
-            items.append(UIAction(title: "置底", image: UIImage(systemName: "square.3.layers.3d.bottom.filled")) { _ in model.reorderSelection(.sendToBack) })
+            separator()
+            add("置顶", .bringToFront)
+            add("置底", .sendToBack)
         } else {
-            if model.canPaste {
-                items.append(UIAction(title: "粘贴", image: UIImage(systemName: "doc.on.clipboard")) { _ in model.paste() })
-            }
-            items.append(UIAction(title: "全选", image: UIImage(systemName: "checkmark.circle")) { _ in model.selectAll() })
-            items.append(UIAction(title: "缩放以适应内容", image: UIImage(systemName: "arrow.up.left.and.arrow.down.right")) { _ in model.zoomToFit() })
+            add("粘贴  ⌘V", .paste, enabled: model.canPaste)
+            add("全选  ⌘A", .selectAll)
+            separator()
+            add("缩放以适应内容  ⌘1", .zoomToFit)
         }
-        return items
+
+        return menu.numberOfItems > 0 ? menu : nil
+    }
+
+    @objc private func handleContextMenuAction(_ sender: NSMenuItem) {
+        guard let model, let action = sender.representedObject as? ContextAction else { return }
+        switch action {
+        case .editText(let id):
+            model.beginTextEditing(shapeID: id)
+        case .addLabel(let id), .editLabel(let id):
+            model.beginLabelEditing(connectorID: id)
+        case .deleteLabel(let id):
+            model.selection = [id]
+            model.removeConnectorLabel()
+        case .duplicate:
+            model.duplicateSelection()
+        case .copy:
+            model.copySelection()
+        case .cut:
+            model.cutSelection()
+        case .delete:
+            model.deleteSelection()
+        case .copyStyle:
+            model.copyStyle()
+        case .pasteStyle:
+            model.pasteStyle()
+        case .group:
+            model.groupSelection()
+        case .ungroup:
+            model.ungroupSelection()
+        case .bringToFront:
+            model.reorderSelection(.bringToFront)
+        case .sendToBack:
+            model.reorderSelection(.sendToBack)
+        case .paste:
+            model.paste()
+        case .selectAll:
+            model.selectAll()
+        case .zoomToFit:
+            model.zoomToFit()
+        }
+        needsDisplay = true
+    }
+}
+
+// MARK: - Standard responder actions (menu bar / Edit menu routing)
+
+extension CanvasNSView {
+    @objc func copy(_ sender: Any?) {
+        model?.copySelection()
+        needsDisplay = true
+    }
+
+    @objc func cut(_ sender: Any?) {
+        model?.cutSelection()
+        needsDisplay = true
+    }
+
+    @objc func paste(_ sender: Any?) {
+        model?.paste()
+        needsDisplay = true
+    }
+
+    override func selectAll(_ sender: Any?) {
+        model?.selectAll()
+        needsDisplay = true
+    }
+
+    @objc func delete(_ sender: Any?) {
+        model?.deleteSelection()
+        needsDisplay = true
+    }
+
+    @objc func undo(_ sender: Any?) {
+        model?.undo()
+        needsDisplay = true
+    }
+
+    @objc func redo(_ sender: Any?) {
+        model?.redo()
+        needsDisplay = true
     }
 }

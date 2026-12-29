@@ -316,6 +316,30 @@ struct InspectorPanel: View {
             .pickerStyle(.segmented)
             .font(.footnote)
 
+            // D20：连接线所在的边可改换；改换后同边连接点自动重排
+            HStack(spacing: 6) {
+                Text("起点边").font(.caption).foregroundStyle(.secondary).frame(width: 42, alignment: .leading)
+                Picker("", selection: Binding(get: { connector.source.side }, set: { model.setConnectorSourceSide($0) })) {
+                    Text("上").tag(PortSide.top)
+                    Text("右").tag(PortSide.right)
+                    Text("下").tag(PortSide.bottom)
+                    Text("左").tag(PortSide.left)
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+            }
+            HStack(spacing: 6) {
+                Text("终点边").font(.caption).foregroundStyle(.secondary).frame(width: 42, alignment: .leading)
+                Picker("", selection: Binding(get: { connector.target.side }, set: { model.setConnectorTargetSide($0) })) {
+                    Text("上").tag(PortSide.top)
+                    Text("右").tag(PortSide.right)
+                    Text("下").tag(PortSide.bottom)
+                    Text("左").tag(PortSide.left)
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+            }
+
             HStack(spacing: 6) {
                 Text("起点").font(.caption).foregroundStyle(.secondary).frame(width: 30, alignment: .leading)
                 Picker("", selection: Binding(get: { connector.style.startArrow }, set: { model.setConnectorStartArrow($0) })) {
@@ -448,7 +472,7 @@ struct InspectorPanel: View {
                     }
                 }
                 if !waypoints.isEmpty {
-                    Text("拖动折点手柄可调整位置；双击线段可新增折点。")
+                    Text("拖动折点手柄可调整位置；双击连接线可新增折点；选中折点后按 ⌫ 可删除。")
                         .font(.caption2)
                         .foregroundStyle(.secondary)
                 }
@@ -526,7 +550,7 @@ struct InspectorPanel: View {
         }
         .padding(10)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color(uiColor: .secondarySystemBackground).opacity(0.65), in: RoundedRectangle(cornerRadius: 10))
+        .background(Color(nsColor: .controlBackgroundColor).opacity(0.65), in: RoundedRectangle(cornerRadius: 10))
     }
 }
 
@@ -555,7 +579,6 @@ struct NumberField: View {
                 ),
                 format: .number.precision(.fractionLength(0...1))
             )
-            .keyboardType(.numbersAndPunctuation)
             .textFieldStyle(.roundedBorder)
             .font(.footnote.monospacedDigit())
             .frame(width: 58)
@@ -588,7 +611,7 @@ struct PaletteSection: View {
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 5)
                         .padding(.horizontal, 4)
-                        .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 6))
+                        .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 6))
                     }
                     .buttonStyle(.plain)
                 }

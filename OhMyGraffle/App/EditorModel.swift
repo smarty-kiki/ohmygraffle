@@ -1,7 +1,7 @@
 import Foundation
 import SwiftUI
 import Observation
-import UIKit
+import AppKit
 import OhMyGraffleCore
 
 // MARK: - Tool types
@@ -302,6 +302,11 @@ final class EditorModel {
     }
 
     func deleteSelection() {
+        if let wp = selectedWaypoint {
+            removeWaypoint(from: wp.connectorID, at: wp.index - 1)
+            selectedWaypoint = nil
+            return
+        }
         guard !selection.isEmpty else { return }
         let ids = selection
         clearSelection()
@@ -323,7 +328,9 @@ final class EditorModel {
 
     func copySelection() {
         guard let payload = DocumentEditing.copyPayload(of: selection, in: document) else { return }
-        UIPasteboard.general.setData(payload, forPasteboardType: Self.clipboardType)
+        let pasteboard = NSPasteboard.general
+        pasteboard.clearContents()
+        pasteboard.setData(payload, forType: NSPasteboard.PasteboardType(Self.clipboardType))
         statusMessage = "已复制"
     }
 
@@ -333,7 +340,7 @@ final class EditorModel {
     }
 
     func paste() {
-        guard let data = UIPasteboard.general.data(forPasteboardType: Self.clipboardType) else { return }
+        guard let data = NSPasteboard.general.data(forType: NSPasteboard.PasteboardType(Self.clipboardType)) else { return }
         var newIDs: Set<UUID> = []
         perform("paste") { doc in newIDs = DocumentEditing.paste(payload: data, into: &doc) }
         if !newIDs.isEmpty {
@@ -343,7 +350,7 @@ final class EditorModel {
     }
 
     var canPaste: Bool {
-        UIPasteboard.general.data(forPasteboardType: Self.clipboardType) != nil
+        NSPasteboard.general.data(forType: NSPasteboard.PasteboardType(Self.clipboardType)) != nil
     }
 
     // MARK: Creation
@@ -829,6 +836,26 @@ final class EditorModel {
 
     func setConnectorEndArrow(_ arrow: ArrowStyle) {
         updateSelectedConnectors { $0.style.endArrow = arrow }
+    }
+
+    /// 改换起点所在的边（D20：换边后同边其它连接点会自动重排）。
+    func setConnectorSourceSide(_ side: PortSide) {
+        updateSelectedConnectors(kind: "side") { connector in
+            connector.source.side = side
+            if case .orthogonalManual = connector.routing {
+                connector.routing = .orthogonalAuto
+            }
+        }
+    }
+
+    /// 改换终点所在的边（D20：换边后同边其它连接点会自动重排）。
+    func setConnectorTargetSide(_ side: PortSide) {
+        updateSelectedConnectors(kind: "side") { connector in
+            connector.target.side = side
+            if case .orthogonalManual = connector.routing {
+                connector.routing = .orthogonalAuto
+            }
+        }
     }
 
     func addConnectorLabel() {
