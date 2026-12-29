@@ -88,6 +88,7 @@ enum InspectorElementType: String, Hashable, Identifiable, CaseIterable {
 struct InspectorPanel: View {
     @Bindable var model: EditorModel
     @State private var selectedType: InspectorElementType?
+    @State private var zOrderDropTarget: UUID?
 
     /// 顶部标题 / type tabs 区域固定高度，切换单选、复选、未选中时高度不变。
     private let headerAreaHeight: CGFloat = 40
@@ -366,14 +367,9 @@ struct InspectorPanel: View {
 
     @ViewBuilder
     private var layerAndGroupingSection: some View {
-        actionSection("层级与组合", symbol: "square.3.layers.3d", hint: "调整叠放顺序，或将所选形状创建 / 解散分组") {
+        actionSection("层级与组合", symbol: "square.3.layers.3d", hint: "拖动条目调整叠放顺序（上方更靠前），或创建 / 解散分组") {
             VStack(alignment: .leading, spacing: 6) {
-                HStack(spacing: 4) {
-                    compactIconButton("square.3.layers.3d.top.filled", title: "置顶") { model.reorderShapeLikeSelection(.bringToFront) }
-                    compactIconButton("arrow.up.square", title: "上移一层") { model.reorderShapeLikeSelection(.bringForward) }
-                    compactIconButton("arrow.down.square", title: "下移一层") { model.reorderShapeLikeSelection(.sendBackward) }
-                    compactIconButton("square.3.layers.3d.bottom.filled", title: "置底") { model.reorderShapeLikeSelection(.sendToBack) }
-                }
+                layerOrderList
                 HStack(spacing: 6) {
                     Button {
                         model.groupShapeLikeSelection()
@@ -395,6 +391,110 @@ struct InspectorPanel: View {
                 .font(.caption)
             }
         }
+    }
+
+    private struct ZOrderItem: Identifiable {
+        let id: UUID
+        let title: String
+        let symbol: String
+    }
+
+    /// 当前选中的形状类对象，按从上到下的叠放顺序排列（第一个为最顶层）。
+    private var selectedZOrderItemsTopFirst: [ZOrderItem] {
+        let ids = model.selectedShapeLikeIDs
+        guard !ids.isEmpty else { return [] }
+        let graphics = model.document.allGraphicsRecursive().filter { ids.contains($0.id) }
+        return graphics.reversed().map { graphic in
+            switch graphic {
+            case .shape(let shape):
+                let type = InspectorElementType(shape: shape)
+                let trimmed = shape.text.trimmingCharacters(in: .whitespacesAndNewlines)
+                let title: String
+                if trimmed.isEmpty {
+                    title = type?.displayName ?? "形状"
+                } else {
+                    let flat = trimmed.replacingOccurrences(of: "\n", with: " ")
+                    title = flat.count > 14 ? String(flat.prefix(14)) + "…" : flat
+                }
+                return ZOrderItem(id: shape.id, title: title, symbol: type?.symbol ?? "square")
+            case .group:
+                return ZOrderItem(id: graphic.id, title: "群组", symbol: "square.on.square.dashed")
+            case .connector(let connector):
+                return ZOrderItem(id: connector.id, title: "线条", symbol: "arrow.up.right")
+            }
+        }
+    }
+
+    /// 所选图层列表：纵向排列，可直接拖拽条目调整叠放顺序（上方为更靠前）。
+    private var layerOrderList: some View {
+        let items = selectedZOrderItemsTopFirst
+        return VStack(alignment: .leading, spacing: 4) {
+            ForEach(items) { item in
+                HStack(spacing: 6) {
+                    Image(systemName: "line.3.horizontal")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(.tertiary)
+                    Image(systemName: item.symbol)
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(Color.accentColor)
+                        .frame(width: 16, alignment: .center)
+                    Text(item.title)
+                        .font(.caption)
+                        .lineLimit(1)
+                    Spacer(minLength: 4)
+                    if item.id == items.first?.id {
+                        Text("最上层")
+                            .font(.system(size: 10))
+                            .foregroundStyle(.secondary)
+                    } else if item.id == items.last?.id {
+                        Text("最下层")
+                            .font(.system(size: 10))
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .padding(.horizontal, 7)
+                .padding(.vertical, 5)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(
+                    zOrderDropTarget == item.id ? Color.accentColor.opacity(0.14) : Color(nsColor: .controlBackgroundColor),
+                    in: RoundedRectangle(cornerRadius: 6)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 6)
+                        .stroke(zOrderDropTarget == item.id ? Color.accentColor.opacity(0.5) : Color.primary.opacity(0.06), lineWidth: 1)
+                )
+                .contentShape(Rectangle())
+                .draggable(item.id.uuidString)
+                .dropDestination(for: String.self) { dropped, _ in
+                    guard let first = dropped.first, let draggedID = UUID(uuidString: first), draggedID != item.id else {
+                        return false
+                    }
+                    moveZOrderItem(draggedID, onto: item.id)
+                    return true
+                } isTargeted: { targeted in
+                    if targeted {
+                        zOrderDropTarget = item.id
+                    } else if zOrderDropTarget == item.id {
+                        zOrderDropTarget = nil
+                    }
+                }
+                .accessibilityLabel("\(item.title)，拖动调整叠放顺序")
+            }
+        }
+    }
+
+    private func moveZOrderItem(_ draggedID: UUID, onto targetID: UUID) {
+        var items = selectedZOrderItemsTopFirst
+        guard let from = items.firstIndex(where: { $0.id == draggedID }),
+              let to = items.firstIndex(where: { $0.id == targetID }), from != to else {
+            zOrderDropTarget = nil
+            return
+        }
+        let dragged = items.remove(at: from)
+        items.insert(dragged, at: to)
+        zOrderDropTarget = nil
+        // 模型存储为自底向上，界面列表为从上到下，需要反转。
+        model.reorderShapeLikeSelection(toOrder: items.reversed().map(\.id))
     }
 
     private func compactIconButton(_ symbol: String, title: String, action: @escaping () -> Void) -> some View {

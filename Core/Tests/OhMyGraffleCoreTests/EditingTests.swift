@@ -1001,4 +1001,21 @@ final class EditingTests: XCTestCase {
         XCTAssertEqual(doc.shape(withID: a.id)?.fill, fill)
         XCTAssertEqual(doc.shape(withID: a.id)?.text, "已改")
     }
+
+    func testReorderSelectedGraphicsToExplicitOrder() {
+        var doc = OmniDocument.newDocument()
+        let a = DocumentEditing.addShape(kind: .rectangle, frame: CGRect(x: 0, y: 0, width: 40, height: 40), in: &doc)
+        let b = DocumentEditing.addShape(kind: .rectangle, frame: CGRect(x: 60, y: 0, width: 40, height: 40), in: &doc)
+        let c = DocumentEditing.addShape(kind: .rectangle, frame: CGRect(x: 120, y: 0, width: 40, height: 40), in: &doc)
+        let d = DocumentEditing.addShape(kind: .rectangle, frame: CGRect(x: 180, y: 0, width: 40, height: 40), in: &doc)
+        XCTAssertEqual(doc.allLeafLayers()[0].objects.map(\.id), [a.id, b.id, c.id, d.id])
+
+        // Reorder selected {a, c} so c is below a: selected slots keep their positions.
+        DocumentEditing.reorder(ids: [a.id, c.id], toOrder: [c.id, a.id], in: &doc)
+        XCTAssertEqual(doc.allLeafLayers()[0].objects.map(\.id), [c.id, b.id, a.id, d.id])
+
+        // Reverse again to restore.
+        DocumentEditing.reorder(ids: [a.id, c.id], toOrder: [a.id, c.id], in: &doc)
+        XCTAssertEqual(doc.allLeafLayers()[0].objects.map(\.id), [a.id, b.id, c.id, d.id])
+    }
 }

@@ -795,6 +795,15 @@ final class EditorModel {
         perform("zorder") { doc in DocumentEditing.reorder(ids: ids, operation: operation, in: &doc) }
     }
 
+    /// 按拖拽后的顺序重排选中的形状类对象（`bottomToTopOrder` 为自底向上顺序，连接线不参与）。
+    func reorderShapeLikeSelection(toOrder bottomToTopOrder: [UUID]) {
+        let ids = selectedShapeLikeIDs
+        guard ids.count >= 2 else { return }
+        perform("zorder") { doc in
+            DocumentEditing.reorder(ids: ids, toOrder: bottomToTopOrder, in: &doc)
+        }
+    }
+
     /// 仅把选中的形状类对象创建为一个分组（连接线不参与）。
     func groupShapeLikeSelection() {
         let ids = DocumentEditing.topLevelSelection(selectedShapeLikeIDs, in: document)

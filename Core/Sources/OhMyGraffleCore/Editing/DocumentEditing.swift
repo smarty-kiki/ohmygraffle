@@ -577,6 +577,44 @@ public enum DocumentEditing {
         }
     }
 
+    /// 按给定顺序重排选中的图形（`toOrder` 为自底向上顺序，与列表存储顺序一致）。
+    /// 选中图形占据的原有槽位保持不变，未选中的兄弟图形位置不动，仅调整选中图形之间的相对叠放顺序。
+    public static func reorder(ids: Set<UUID>, toOrder orderedIDs: [UUID], in document: inout OmniDocument) {
+        let wanted = orderedIDs.filter { ids.contains($0) }
+        guard wanted.count >= 2 else { return }
+        let selected = Set(wanted)
+        for i in document.canvas.layers.indices {
+            reorderInContainers(&document.canvas.layers[i].objects, selected: selected, wanted: wanted)
+        }
+    }
+
+    private static func reorderInContainers(_ list: inout [Graphic], selected: Set<UUID>, wanted: [UUID]) {
+        let positions = list.indices.filter { selected.contains(list[$0].id) }
+        if positions.count >= 2 {
+            let currentIDs = positions.map { list[$0].id }
+            let present = Set(currentIDs)
+            var desired = wanted.filter { present.contains($0) }
+            // 兜底：如果 wanted 缺少某些实际选中的 ID，按当前顺序补齐。
+            for id in currentIDs where !desired.contains(id) {
+                desired.append(id)
+            }
+            if desired.count == positions.count {
+                let snapshot = Dictionary(uniqueKeysWithValues: positions.map { (list[$0].id, list[$0]) })
+                for (slot, id) in zip(positions, desired) {
+                    if let graphic = snapshot[id] {
+                        list[slot] = graphic
+                    }
+                }
+            }
+        }
+        for i in list.indices {
+            if case .group(var group) = list[i] {
+                reorderInContainers(&group.children, selected: selected, wanted: wanted)
+                list[i] = .group(group)
+            }
+        }
+    }
+
     // MARK: - Bulk style updates (G9)
 
     public static func updateShapes(ids: Set<UUID>, in document: inout OmniDocument, _ transform: (inout ShapeObject) -> Void) {
