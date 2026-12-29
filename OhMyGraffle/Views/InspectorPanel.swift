@@ -618,6 +618,8 @@ struct InspectorPanel: View {
                                     RoundedRectangle(cornerRadius: 6)
                                         .stroke(selected ? Color.accentColor.opacity(0.55) : Color.clear, lineWidth: 1)
                                 )
+                                // 整个按钮格子都响应点击（透明区域 / 描边内侧也算命中）。
+                                .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
                             .help(anchor.title)
