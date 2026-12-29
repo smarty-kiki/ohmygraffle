@@ -535,12 +535,11 @@ struct InspectorPanel: View {
         guard draggingZOrderID != nil else { return }
         let finalOrder = zOrderPreviewOrder.isEmpty ? baseOrder : zOrderPreviewOrder
         let changed = finalOrder != baseOrder
-        withAnimation(.easeOut(duration: 0.12)) {
-            draggingZOrderID = nil
-            draggingZOrderStartIndex = nil
-            zOrderDragTranslation = 0
-            zOrderPreviewOrder = []
-        }
+        // 松手时直接落位（不做回弹动画，避免出现“往上飘一下”的效果）。
+        draggingZOrderID = nil
+        draggingZOrderStartIndex = nil
+        zOrderDragTranslation = 0
+        zOrderPreviewOrder = []
         if changed {
             // 模型存储自底向上，界面列表为从上到下，提交时反转。
             model.reorderShapeLikeSelection(toOrder: Array(finalOrder.reversed()))

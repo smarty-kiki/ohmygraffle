@@ -36,6 +36,8 @@ struct OmnidraftDocument: FileDocument {
 
 @main
 struct OhMyGraffleApp: App {
+    @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
+
     var body: some Scene {
         DocumentGroup(newDocument: OmnidraftDocument()) { file in
             EditorRootView(document: file.$document)
