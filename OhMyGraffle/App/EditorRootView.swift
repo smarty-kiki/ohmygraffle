@@ -207,14 +207,6 @@ struct DocumentScreen: View {
                     Button { activeSheet = .search } label: { Label("搜索", systemImage: "magnifyingglass") }
                     Button { activeSheet = .export } label: { Label("导出 PNG…", systemImage: "photo.on.rectangle.angled") }
                 }
-                Section("自动布局") {
-                    Button { model.autoLayoutHierarchical(direction: .topToBottom) } label: { Label("层级自动布局（向下）", systemImage: "square.grid.3x3.topleft.filled") }
-                    Button { model.autoLayoutHierarchical(direction: .leftToRight) } label: { Label("层级自动布局（向右）", systemImage: "square.grid.3x3.topleft.filled") }
-                    Button { model.autoLayoutRadial() } label: { Label("思维导图 / 径向布局", systemImage: "circle.grid.cross") }
-                    Button { model.autoRouteAll() } label: { Label("一键自动走线", systemImage: "arrow.triangle.turn.up.right.diamond") }
-                    Button { model.autoArrangeSelection() } label: { Label("自动对齐与等距分布", systemImage: "align.horizontal.center") }
-                    Button { model.autoConnectSelection() } label: { Label("自动连线（选中形状串成流程）", systemImage: "link") }
-                }
                 Section {
                     Button { activeSheet = .shortcuts } label: { Label("快捷键设置…", systemImage: "keyboard") }
                 }

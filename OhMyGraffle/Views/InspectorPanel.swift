@@ -293,6 +293,7 @@ struct InspectorPanel: View {
         if showsShapeOperations {
             alignmentAndDistributionSection
             layerAndGroupingSection
+            autoLayoutSection
         }
 
         if let shape = singleShape {
@@ -551,6 +552,53 @@ struct InspectorPanel: View {
         draggingZOrderStartIndex = nil
         zOrderDragTranslation = 0
         zOrderPreviewOrder = []
+    }
+
+    @ViewBuilder
+    private var autoLayoutSection: some View {
+        actionSection("自动布局", symbol: "square.grid.3x3.topleft.filled", hint: "根据所选形状自动排列、对齐、走线或连线") {
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 6) {
+                    autoLayoutButton("层级向下", symbol: "square.grid.3x3.topleft.filled", help: "层级自动布局（向下）") {
+                        model.autoLayoutHierarchical(direction: .topToBottom)
+                    }
+                    autoLayoutButton("层级向右", symbol: "square.grid.3x3.topleft.filled", help: "层级自动布局（向右）") {
+                        model.autoLayoutHierarchical(direction: .leftToRight)
+                    }
+                }
+                HStack(spacing: 6) {
+                    autoLayoutButton("径向布局", symbol: "circle.grid.cross", help: "思维导图 / 径向布局") {
+                        model.autoLayoutRadial()
+                    }
+                    autoLayoutButton("自动走线", symbol: "arrow.triangle.turn.up.right.diamond", help: "一键自动走线") {
+                        model.autoRouteAll()
+                    }
+                }
+                HStack(spacing: 6) {
+                    autoLayoutButton("自动对齐等距", symbol: "align.horizontal.center", help: "自动对齐与等距分布") {
+                        model.autoArrangeSelection()
+                    }
+                    autoLayoutButton("自动连线", symbol: "link", help: "自动连线（选中形状串成流程）") {
+                        model.autoConnectSelection()
+                    }
+                }
+            }
+        }
+    }
+
+    private func autoLayoutButton(_ title: String, symbol: String, help: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Label(title, systemImage: symbol)
+                .font(.caption)
+                .lineLimit(1)
+                .minimumScaleFactor(0.85)
+                .frame(maxWidth: .infinity)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.bordered)
+        .controlSize(.small)
+        .help(help)
+        .accessibilityLabel(help)
     }
 
     private func compactIconButton(_ symbol: String, title: String, action: @escaping () -> Void) -> some View {
