@@ -575,7 +575,7 @@ struct InspectorPanel: View {
                     }
                 }
                 HStack(spacing: 6) {
-                    autoLayoutButton("网格对齐", symbol: "square.grid.3x3", help: "网格对齐（按文字调整宽高并均匀铺满所选区域）") {
+                    autoLayoutButton("网格对齐", symbol: "square.grid.3x3", help: "网格对齐（按字数最多的形状统一尺寸并均匀铺满所选区域）") {
                         model.gridAlignSelection()
                     }
                     autoLayoutButton("自动连线", symbol: "link", help: "自动连线（选中形状串成流程）") {

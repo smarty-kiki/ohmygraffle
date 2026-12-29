@@ -392,15 +392,29 @@ public enum LayoutEngine {
         }
         let region = CGRect(x: minX, y: minY, width: max(1, maxX - minX), height: max(1, maxY - minY))
 
-        // 2. 每个形状按文字计算目标尺寸（图片 / 泳道 / 无文字形状保持原尺寸）。
-        var targetSizes: [UUID: CGSize] = [:]
+        // 2. 统一尺寸：由字数最多的那个形状决定，所有形状使用同一宽高。
+        //    字数相同时取所需尺寸较大的一个，确保都能显示；没有可排版文字时取原尺寸的最大值。
+        var uniformSize: CGSize?
+        var longestCount = -1
         for shape in selected {
-            if let size = gridAlignedSize(for: shape) {
-                targetSizes[shape.id] = size
-            } else {
-                targetSizes[shape.id] = shape.frame.standardized.size
+            let chars = shape.text.trimmingCharacters(in: .whitespacesAndNewlines).count
+            guard chars > 0, let candidate = gridAlignedSize(for: shape) else { continue }
+            if chars > longestCount {
+                longestCount = chars
+                uniformSize = candidate
+            } else if chars == longestCount, let current = uniformSize {
+                uniformSize = CGSize(
+                    width: max(current.width, candidate.width),
+                    height: max(current.height, candidate.height)
+                )
             }
         }
+        if uniformSize == nil {
+            let maxWidth = selected.map { $0.frame.standardized.width }.max() ?? 44
+            let maxHeight = selected.map { $0.frame.standardized.height }.max() ?? 30
+            uniformSize = CGSize(width: maxWidth, height: maxHeight)
+        }
+        let cellSize = uniformSize ?? CGSize(width: 44, height: 30)
 
         // 3. 阅读顺序：先按当前所在行（Y 聚类），行内按 X 排序。
         let ordered = gridReadingOrder(selected)
@@ -410,55 +424,38 @@ public enum LayoutEngine {
         let cols = max(1, Int(ceil(sqrt(Double(count)))))
         let rows = Int(ceil(Double(count) / Double(cols)))
 
-        // 5. 列轨道宽度 / 行轨道高度取该列/行内最大形状尺寸。
-        var colWidths = [CGFloat](repeating: 0, count: cols)
-        var rowHeights = [CGFloat](repeating: 0, count: rows)
-        for (index, shape) in ordered.enumerated() {
-            let size = targetSizes[shape.id] ?? shape.frame.standardized.size
-            let r = index / cols
-            let c = index % cols
-            colWidths[c] = max(colWidths[c], size.width)
-            rowHeights[r] = max(rowHeights[r], size.height)
-        }
-        let totalWidth = colWidths.reduce(0, +)
-        let totalHeight = rowHeights.reduce(0, +)
+        // 5. 每一列宽度 / 每一行高度都等于统一尺寸。
+        let totalWidth = cellSize.width * CGFloat(cols)
+        let totalHeight = cellSize.height * CGFloat(rows)
 
         // 6. 把区域内的剩余空间平均分配到列/行间距（不放大形状本身）。
         var colX = [CGFloat](repeating: region.minX, count: cols)
         if cols > 1 {
             let gapX = max(0, (region.width - totalWidth) / CGFloat(cols - 1))
-            var x = region.minX
             for c in 0..<cols {
-                colX[c] = x
-                x += colWidths[c] + gapX
+                colX[c] = region.minX + CGFloat(c) * (cellSize.width + gapX)
             }
         } else {
-            colX[0] = region.midX - totalWidth / 2
+            colX[0] = region.midX - cellSize.width / 2
         }
 
         var rowY = [CGFloat](repeating: region.minY, count: rows)
         if rows > 1 {
             let gapY = max(0, (region.height - totalHeight) / CGFloat(rows - 1))
-            var y = region.minY
             for r in 0..<rows {
-                rowY[r] = y
-                y += rowHeights[r] + gapY
+                rowY[r] = region.minY + CGFloat(r) * (cellSize.height + gapY)
             }
         } else {
-            rowY[0] = region.midY - totalHeight / 2
+            rowY[0] = region.midY - cellSize.height / 2
         }
 
-        // 7. 写入新尺寸与新坐标（在各自轨道内居中）。
+        // 7. 所有形状使用统一尺寸，并按网格坐标摆放。
         for (index, shape) in ordered.enumerated() {
-            let size = targetSizes[shape.id] ?? shape.frame.standardized.size
             let r = index / cols
             let c = index % cols
-            let origin = CGPoint(
-                x: colX[c] + (colWidths[c] - size.width) / 2,
-                y: rowY[r] + (rowHeights[r] - size.height) / 2
-            )
+            let origin = CGPoint(x: colX[c], y: rowY[r])
             document.updateShape(id: shape.id) { s in
-                s.frame = CGRect(origin: origin, size: size)
+                s.frame = CGRect(origin: origin, size: cellSize)
             }
         }
     }

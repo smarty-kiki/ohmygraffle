@@ -684,10 +684,37 @@ final class LayoutTests: XCTestCase {
         XCTAssertLessThan(sa.frame.width, single.width, "long text shape should be narrower than a single line")
         XCTAssertGreaterThan(sa.frame.width, 44)
 
+        // Every shape gets the same size, determined by the longest-text shape.
+        XCTAssertEqual(sb.frame.size.width, sa.frame.size.width, accuracy: 0.5)
+        XCTAssertEqual(sb.frame.size.height, sa.frame.size.height, accuracy: 0.5)
+
         // Short one-character text stays on a single line.
         let shortSingle = DocumentRenderer.textSize(for: "短", style: style, maxWidth: nil)
         let shortMeasured = DocumentRenderer.textSize(for: "短", style: style, maxWidth: sb.frame.width - 8)
         XCTAssertLessThanOrEqual(shortMeasured.height, shortSingle.height * 1.5)
+    }
+
+    func testGridAlignUsesLongestTextShapeSizeForEveryShape() {
+        let style = TextStyle()
+        let shortShape = ShapeObject(kind: .rectangle, frame: CGRect(x: 0, y: 0, width: 40, height: 24), text: "短", textStyle: style)
+        let mediumShape = ShapeObject(kind: .rectangle, frame: CGRect(x: 200, y: 10, width: 40, height: 24), text: "一二三四五", textStyle: style)
+        let longText = "一二三四五六七八九十"
+        let longShape = ShapeObject(kind: .rectangle, frame: CGRect(x: 120, y: 180, width: 40, height: 24), text: longText, textStyle: style)
+        var doc = makeDocument([shortShape, mediumShape, longShape])
+
+        let expected = LayoutEngine.gridAlignedSize(for: longShape)
+        XCTAssertNotNil(expected)
+        LayoutEngine.gridAlign(document: &doc, shapeIDs: [shortShape.id, mediumShape.id, longShape.id])
+
+        let a = doc.shape(withID: shortShape.id)!
+        let b = doc.shape(withID: mediumShape.id)!
+        let c = doc.shape(withID: longShape.id)!
+        for shape in [a, b, c] {
+            XCTAssertEqual(shape.frame.size.width, expected!.width, accuracy: 0.5, "all shapes share the longest-text size")
+            XCTAssertEqual(shape.frame.size.height, expected!.height, accuracy: 0.5, "all shapes share the longest-text size")
+        }
+        // 3 shapes → 2×2 grid, no overlaps.
+        assertNoOverlaps(doc, [shortShape.id, mediumShape.id, longShape.id])
     }
 
     func testGridAlignNoOpForSingleShape() {
