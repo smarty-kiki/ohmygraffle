@@ -116,7 +116,12 @@ struct DocumentScreen: View {
                     .frame(width: 312)
                     .frame(maxHeight: .infinity)
                     .background(.regularMaterial)
-                    .overlay(alignment: .leading) { Divider() }
+                    // 明确的竖直分隔线（Divider 在 overlay 中会被渲染成一条横穿面板的横线）。
+                    .overlay(alignment: .leading) {
+                        Rectangle()
+                            .fill(Color.primary.opacity(0.08))
+                            .frame(width: 1)
+                    }
                     .transition(.move(edge: .trailing))
             }
         }
