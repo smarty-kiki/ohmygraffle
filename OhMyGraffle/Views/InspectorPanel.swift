@@ -1,10 +1,93 @@
 import SwiftUI
 import OhMyGraffleCore
 
+// MARK: - Inspector element type (type tabs)
+
+/// 属性面板 type 筛选使用的系统名词（与系统 / OmniGraffle 中文术语一致：形状、线条、文字、图像、群组）。
+enum InspectorElementType: String, Hashable, Identifiable, CaseIterable {
+    case rectangle, roundedRectangle, diamond, swimlaneHorizontal, swimlaneVertical, connector, text, image, group
+
+    var id: String { rawValue }
+
+    struct Group: Identifiable {
+        let type: InspectorElementType
+        let shapes: [ShapeObject]
+        let connectors: [ConnectorObject]
+        let groups: [GroupObject]
+
+        var id: String { type.rawValue }
+        var count: Int {
+            switch type {
+            case .connector: return connectors.count
+            case .group: return groups.count
+            default: return shapes.count
+            }
+        }
+    }
+
+    /// type tab 顺序：形状种类（矩形 / 圆角矩形 / 菱形 / 泳道）→ 线条 → 文字 → 图像 → 群组。
+    static let tabOrder: [InspectorElementType] = [
+        .rectangle, .roundedRectangle, .diamond, .swimlaneHorizontal, .swimlaneVertical,
+        .connector, .text, .image, .group
+    ]
+
+    init?(shape: ShapeObject) {
+        switch shape.kind {
+        case .rectangle: self = .rectangle
+        case .roundedRectangle: self = .roundedRectangle
+        case .diamond: self = .diamond
+        case .swimlane(.horizontal): self = .swimlaneHorizontal
+        case .swimlane(.vertical): self = .swimlaneVertical
+        case .textBlock: self = .text
+        case .image: self = .image
+        }
+    }
+
+    var displayName: String {
+        switch self {
+        case .rectangle: return "矩形"
+        case .roundedRectangle: return "圆角矩形"
+        case .diamond: return "菱形"
+        case .swimlaneHorizontal: return "泳道（横）"
+        case .swimlaneVertical: return "泳道（纵）"
+        case .connector: return "线条"
+        case .text: return "文字"
+        case .image: return "图像"
+        case .group: return "群组"
+        }
+    }
+
+    /// 只选中一个元素时的标题：具体形状统称“形状”，其余使用各自的系统名词。
+    var singleTitle: String {
+        switch self {
+        case .rectangle, .roundedRectangle, .diamond, .swimlaneHorizontal, .swimlaneVertical:
+            return "形状"
+        default:
+            return displayName
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .rectangle: return "rectangle"
+        case .roundedRectangle: return "rectangle.roundedtop"
+        case .diamond: return "diamond"
+        case .swimlaneHorizontal: return "rectangle.split.1x2"
+        case .swimlaneVertical: return "rectangle.split.2x1"
+        case .connector: return "arrow.up.right"
+        case .text: return "text.cursor"
+        case .image: return "photo"
+        case .group: return "square.on.square.dashed"
+        }
+    }
+}
+
 // MARK: - Inspector panel (J1–J4, J7, D19)
 
+/// 右侧浮层：选中元素后，以“下一步可执行的操作”的形式展示当前逻辑与内容。
 struct InspectorPanel: View {
     @Bindable var model: EditorModel
+    @State private var selectedType: InspectorElementType?
 
     private var singleShape: ShapeObject? {
         let shapes = model.selectedShapes
@@ -16,31 +99,31 @@ struct InspectorPanel: View {
         return connectors.count == 1 ? connectors[0] : nil
     }
 
+    private var isSingleSelection: Bool { model.selection.count == 1 }
+
+    /// 只选中一个元素时的元素类型（只作为标题，不显示 type tab）。
+    private var singleSelectionType: InspectorElementType? {
+        guard isSingleSelection else { return nil }
+        if let shape = model.selectedShapes.first { return InspectorElementType(shape: shape) }
+        if !model.selectedConnectors.isEmpty { return .connector }
+        if !model.selectedGroups.isEmpty { return .group }
+        return nil
+    }
+
+    private var singleTitle: String {
+        singleSelectionType?.singleTitle ?? "属性"
+    }
+
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
-                Text("属性")
-                    .font(.headline)
-                    .padding(.top, 2)
+                headerArea
 
                 if model.selection.isEmpty {
-                    Text("选择画布上的对象以编辑属性")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                } else if let shape = singleShape {
-                    shapeSections(shape)
-                } else if let template = model.editableShapeIDs.first.flatMap({ model.document.shape(withID: $0) }) {
-                    bulkShapeSections(template)
-                }
-
-                if let connector = singleConnector {
-                    connectorSections(connector)
-                } else if !model.selectedConnectors.isEmpty {
-                    bulkConnectorSections()
-                }
-
-                if model.selectedShapes.isEmpty, model.selectedConnectors.isEmpty, !model.selectedGroups.isEmpty {
-                    groupSection()
+                    emptyState
+                } else {
+                    nextStepCaption
+                    actionContent
                 }
 
                 Divider()
@@ -48,13 +131,247 @@ struct InspectorPanel: View {
             }
             .padding(14)
         }
+        .onChange(of: model.selection) { _, _ in
+            resetTypeSelection()
+        }
+        .onAppear { syncEditingScope() }
+        .onDisappear { model.inspectorEditingScope = nil }
+    }
+
+    // MARK: Header (single: type title; multi: type tabs)
+
+    @ViewBuilder
+    private var headerArea: some View {
+        if model.selection.isEmpty {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("下一步可执行的操作")
+                    .font(.title3.weight(.semibold))
+                Text("在画布上选择一个或多个元素，这里会列出下一步可以执行的操作。")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(.top, 2)
+        } else if isSingleSelection {
+            HStack(spacing: 8) {
+                Image(systemName: singleSelectionType?.symbol ?? "cursorarrow")
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(Color.accentColor)
+                Text(singleTitle)
+                    .font(.title3.weight(.semibold))
+            }
+            .padding(.top, 2)
+            .accessibilityElement(children: .combine)
+        } else {
+            typeTabs
+                .padding(.top, 2)
+        }
+    }
+
+    private var typeTabs: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 6) {
+                typeTab(title: "全部", selected: selectedType == nil) {
+                    selectType(nil)
+                }
+                ForEach(typeGroups) { group in
+                    typeTab(title: "\(group.type.displayName) \(group.count)", selected: selectedType == group.type) {
+                        selectType(group.type)
+                    }
+                }
+            }
+            .padding(.vertical, 1)
+        }
+        .accessibilityLabel("元素类型")
+    }
+
+    private func typeTab(title: String, selected: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(selected ? Color.white : Color.primary)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+                .background(
+                    selected ? Color.accentColor : Color(nsColor: .controlBackgroundColor).opacity(0.9),
+                    in: Capsule()
+                )
+                .overlay(
+                    Capsule().stroke(selected ? Color.clear : Color.primary.opacity(0.08), lineWidth: 1)
+                )
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(title)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
+    private var nextStepCaption: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "sparkles")
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(Color.accentColor)
+            Text(nextStepCaptionText)
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.secondary)
+        }
+        .padding(.top, 2)
+    }
+
+    private var nextStepCaptionText: String {
+        if isSingleSelection {
+            return "下一步可以执行的操作"
+        }
+        if let type = selectedType, let group = typeGroups.first(where: { $0.type == type }) {
+            return "可对「\(type.displayName)」（\(group.count) 个）执行的操作"
+        }
+        return "可对全部选中元素执行的操作"
+    }
+
+    private var emptyState: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                Image(systemName: "cursorarrow.click.2")
+                    .foregroundStyle(Color.accentColor)
+                Text("先选择元素")
+                    .font(.subheadline.weight(.semibold))
+            }
+            Text("选中后，这里会按元素类型显示下一步可以执行的操作；多选时可在顶部切换类型。")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color(nsColor: .controlBackgroundColor).opacity(0.6), in: RoundedRectangle(cornerRadius: 12))
+        .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.primary.opacity(0.06), lineWidth: 1))
+    }
+
+    // MARK: Action content
+
+    @ViewBuilder
+    private var actionContent: some View {
+        if isSingleSelection {
+            allSectionsContent
+        } else if let type = selectedType {
+            typeFilteredSections(type)
+        } else {
+            allSectionsContent
+        }
+    }
+
+    /// “全部” tab / 单选：保持原有内容与逻辑。
+    @ViewBuilder
+    private var allSectionsContent: some View {
+        if let shape = singleShape {
+            shapeSections(shape)
+        } else if let template = model.editableShapeIDs.first.flatMap({ model.document.shape(withID: $0) }) {
+            bulkShapeSections(template)
+        }
+
+        if let connector = singleConnector {
+            connectorSections(connector)
+        } else if !model.selectedConnectors.isEmpty {
+            bulkConnectorSections()
+        }
+
+        if model.selectedShapes.isEmpty, model.selectedConnectors.isEmpty, !model.selectedGroups.isEmpty {
+            groupSection()
+        }
+    }
+
+    /// 点击某个 type tab 后，只显示该类型元素对应的可操作属性。
+    @ViewBuilder
+    private func typeFilteredSections(_ type: InspectorElementType) -> some View {
+        if let group = typeGroups.first(where: { $0.type == type }) {
+            switch type {
+            case .connector:
+                if group.connectors.count == 1, let connector = group.connectors.first {
+                    connectorSections(connector)
+                } else {
+                    bulkConnectorSections()
+                }
+            case .group:
+                let descendantIDs = group.groups.flatMap { model.descendantShapeIDs(of: $0.id) }
+                if let template = descendantIDs.compactMap({ model.document.shape(withID: $0) }).first {
+                    bulkShapeSections(template, count: descendantIDs.count)
+                }
+                groupSection()
+            default:
+                if group.shapes.count == 1, let shape = group.shapes.first {
+                    shapeSections(shape)
+                } else if let template = group.shapes.first {
+                    bulkShapeSections(template, count: group.shapes.count)
+                }
+            }
+        }
+    }
+
+    // MARK: Type grouping
+
+    private var typeGroups: [InspectorElementType.Group] {
+        var shapesByType: [InspectorElementType: [ShapeObject]] = [:]
+        for shape in model.selectedShapes {
+            guard let type = InspectorElementType(shape: shape) else { continue }
+            shapesByType[type, default: []].append(shape)
+        }
+        let connectors = model.selectedConnectors
+        let groups = model.selectedGroups
+        var result: [InspectorElementType.Group] = []
+        for type in InspectorElementType.tabOrder {
+            switch type {
+            case .connector:
+                if !connectors.isEmpty {
+                    result.append(.init(type: .connector, shapes: [], connectors: connectors, groups: []))
+                }
+            case .group:
+                if !groups.isEmpty {
+                    result.append(.init(type: .group, shapes: [], connectors: [], groups: groups))
+                }
+            default:
+                if let shapes = shapesByType[type], !shapes.isEmpty {
+                    result.append(.init(type: type, shapes: shapes, connectors: [], groups: []))
+                }
+            }
+        }
+        return result
+    }
+
+    private func selectType(_ type: InspectorElementType?) {
+        selectedType = type
+        syncEditingScope()
+    }
+
+    private func resetTypeSelection() {
+        selectedType = nil
+        model.inspectorEditingScope = nil
+    }
+
+    /// 根据当前选中的 type tab 限制属性编辑作用的元素范围，避免修改到其它类型的元素。
+    private func syncEditingScope() {
+        guard !isSingleSelection, model.selection.count > 1, let type = selectedType,
+              let group = typeGroups.first(where: { $0.type == type }) else {
+            model.inspectorEditingScope = nil
+            return
+        }
+        switch type {
+        case .connector:
+            model.inspectorEditingScope = Set(group.connectors.map(\.id))
+        case .group:
+            var ids: Set<UUID> = []
+            for g in group.groups {
+                ids.formUnion(model.descendantShapeIDs(of: g.id))
+            }
+            model.inspectorEditingScope = ids
+        default:
+            model.inspectorEditingScope = Set(group.shapes.map(\.id))
+        }
     }
 
     // MARK: J1 / J2 / J3 – shape
 
     @ViewBuilder
     private func shapeSections(_ shape: ShapeObject) -> some View {
-        section("对象") {
+        actionSection("调整位置和大小", symbol: "arrow.up.left.and.arrow.down.right", hint: "输入坐标、尺寸、圆角与透明度，或在画布上拖动缩放手柄") {
             HStack(spacing: 8) {
                 NumberField(label: "X", value: Double(shape.frame.minX)) { v in updateFrame(shape, x: v) }
                 NumberField(label: "Y", value: Double(shape.frame.minY)) { v in updateFrame(shape, y: v) }
@@ -87,21 +404,21 @@ struct InspectorPanel: View {
             }
         }
 
-        section("样式") {
+        actionSection("设置填充、描边与阴影", symbol: "paintbrush", hint: "调整当前形状的外观样式") {
             shapeStyleControls(shape)
         }
 
-        section("文字") {
+        actionSection("编辑文字与排版", symbol: "textformat.size", hint: "修改文字内容、字体、颜色与对齐方式") {
             textStyleControls(shape, showContent: true)
         }
     }
 
     @ViewBuilder
-    private func bulkShapeSections(_ template: ShapeObject) -> some View {
-        section("样式（\(max(model.editableShapeIDs.count, 1)) 个对象）") {
+    private func bulkShapeSections(_ template: ShapeObject, count: Int? = nil) -> some View {
+        actionSection("批量设置样式（\(count ?? max(model.editableShapeIDs.count, 1)) 个对象）", symbol: "paintbrush", hint: "以下修改会应用到所选形状") {
             shapeStyleControls(template)
         }
-        section("文字") {
+        actionSection("批量设置文字", symbol: "textformat.size", hint: "统一字体、字号、颜色与对齐方式") {
             textStyleControls(template, showContent: false)
         }
     }
@@ -296,7 +613,7 @@ struct InspectorPanel: View {
 
     @ViewBuilder
     private func connectorSections(_ connector: ConnectorObject) -> some View {
-        section("连接线") {
+        actionSection("设置走线与连接边", symbol: "arrow.triangle.turn.up.right.diamond", hint: "切换自动优化走线，或为手工折线指定连接边") {
             Picker(
                 "线型",
                 selection: Binding(
@@ -353,7 +670,9 @@ struct InspectorPanel: View {
                     .labelsHidden()
                 }
             }
+        }
 
+        actionSection("设置箭头与线条样式", symbol: "arrow.up.right", hint: "起点/终点箭头、颜色、粗细、虚实与拐角") {
             HStack(spacing: 6) {
                 Text("起点").font(.caption).foregroundStyle(.secondary).frame(width: 30, alignment: .leading)
                 Picker("", selection: Binding(get: { connector.style.startArrow }, set: { model.setConnectorStartArrow($0) })) {
@@ -425,7 +744,7 @@ struct InspectorPanel: View {
             }
         }
 
-        section("文字标签") {
+        actionSection("添加或编辑文字标签", symbol: "tag", hint: "设置标签文字与显示位置") {
             if let label = connector.label {
                 TextField(
                     "标签文字",
@@ -468,7 +787,7 @@ struct InspectorPanel: View {
         }
 
         if case .orthogonalManual(let waypoints) = connector.routing {
-            section("折点") {
+            actionSection("调整折点", symbol: "slider.horizontal.3", hint: "拖动折点手柄，或双击连接线新增折点") {
                 if waypoints.isEmpty {
                     Text("双击连接线可添加折点")
                         .font(.caption)
@@ -496,7 +815,7 @@ struct InspectorPanel: View {
 
     @ViewBuilder
     private func bulkConnectorSections() -> some View {
-        section("连接线（\(model.selectedConnectors.count) 条）") {
+        actionSection("批量设置线条（\(model.selectedConnectors.count) 条）", symbol: "arrow.up.right", hint: "为所选线条统一设置箭头") {
             Text("多条连接线：可在此批量设置箭头、颜色与粗细。")
                 .font(.caption)
                 .foregroundStyle(.secondary)
@@ -517,7 +836,7 @@ struct InspectorPanel: View {
 
     @ViewBuilder
     private func groupSection() -> some View {
-        section("分组") {
+        actionSection("群组操作", symbol: "square.on.square.dashed", hint: "进入组内编辑，或解散当前群组") {
             let count = model.selectedGroups.reduce(0) { $0 + $1.children.count }
             Text("已选择分组（直接子对象 \(count) 个）。双击分组可进入组内编辑。")
                 .font(.caption)
@@ -566,14 +885,32 @@ struct InspectorPanel: View {
     }
 
     @ViewBuilder
-    private func section<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text(title).font(.subheadline).bold()
+    private func actionSection<Content: View>(_ title: String, symbol: String, hint: String, @ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 9) {
+            HStack(alignment: .center, spacing: 8) {
+                Image(systemName: symbol)
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(Color.accentColor)
+                    .frame(width: 24, height: 24)
+                    .background(Color.accentColor.opacity(0.12), in: RoundedRectangle(cornerRadius: 7))
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(title)
+                        .font(.subheadline.weight(.semibold))
+                    Text(hint)
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
             content()
         }
-        .padding(10)
+        .padding(11)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color(nsColor: .controlBackgroundColor).opacity(0.65), in: RoundedRectangle(cornerRadius: 10))
+        .background(Color(nsColor: .controlBackgroundColor).opacity(0.72), in: RoundedRectangle(cornerRadius: 12))
+        .overlay(
+            RoundedRectangle(cornerRadius: 12)
+                .stroke(Color.primary.opacity(0.07), lineWidth: 1)
+        )
     }
 }
 
@@ -716,9 +1053,9 @@ struct PaletteSection: View {
     }
 
     private func applyColor(_ color: RGBAColor) {
-        if !model.editableShapeIDs.isEmpty {
+        if model.inspectorScopeHasEditableShapes {
             model.setFill(.solid(color))
-        } else if !model.selectedConnectorIDs.isEmpty {
+        } else if model.inspectorScopeHasEditableConnectors {
             model.setConnectorColor(color)
         } else {
             model.addRecentColor(color)

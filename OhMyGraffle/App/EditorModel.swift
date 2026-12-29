@@ -319,6 +319,10 @@ final class EditorModel {
         return out
     }
 
+    /// 属性面板按类型 tab 筛选时的可编辑范围（nil 表示不筛选，作用于全部选中对象）。
+    /// 由 InspectorPanel 在切换 type tab 时设置，切换选择 / 关闭面板时清空。
+    var inspectorEditingScope: Set<UUID>?
+
     /// 可编辑样式的形状（含选中分组内的子形状，G9 批量）。
     var editableShapeIDs: [UUID] {
         var out: [UUID] = []
@@ -332,6 +336,26 @@ final class EditorModel {
     var selectedConnectorIDs: [UUID] {
         selection.compactMap { document.connector(withID: $0) != nil ? $0 : nil }
     }
+
+    /// 应用属性面板类型筛选后的可编辑形状 ID 集合。
+    private var scopedEditableShapeIDs: Set<UUID> {
+        let base = Set(editableShapeIDs)
+        guard let scope = inspectorEditingScope else { return base }
+        return base.intersection(scope)
+    }
+
+    /// 应用属性面板类型筛选后的可编辑连接线 ID 集合。
+    private var scopedSelectedConnectorIDs: Set<UUID> {
+        let base = Set(selectedConnectorIDs)
+        guard let scope = inspectorEditingScope else { return base }
+        return base.intersection(scope)
+    }
+
+    /// 当前属性面板筛选范围内是否有可改样式的形状（供调色板等判断目标）。
+    var inspectorScopeHasEditableShapes: Bool { !scopedEditableShapeIDs.isEmpty }
+
+    /// 当前属性面板筛选范围内是否有可改样式的连接线。
+    var inspectorScopeHasEditableConnectors: Bool { !scopedSelectedConnectorIDs.isEmpty }
 
     // MARK: Selection
 
@@ -891,7 +915,7 @@ final class EditorModel {
     // MARK: Shape style edits (J1–J3, G9)
 
     private func updateSelectedShapes(kind: String = "style", mergeKey: String? = nil, _ transform: (inout ShapeObject) -> Void) {
-        let ids = Set(editableShapeIDs)
+        let ids = scopedEditableShapeIDs
         guard !ids.isEmpty else { return }
         perform(kind, mergeKey: mergeKey) { doc in
             DocumentEditing.updateShapes(ids: ids, in: &doc, transform)
@@ -967,7 +991,7 @@ final class EditorModel {
     }
 
     private func updateSelectedTextStyle(kind: String = "textStyle", mergeKey: String? = nil, _ transform: (inout TextStyle) -> Void) {
-        let ids = Set(editableShapeIDs)
+        let ids = scopedEditableShapeIDs
         guard !ids.isEmpty else { return }
         perform(kind, mergeKey: mergeKey) { doc in
             DocumentEditing.updateShapes(ids: ids, in: &doc) { shape in
@@ -1020,7 +1044,7 @@ final class EditorModel {
     // MARK: Connector edits (J4, E2–E5, E7, E10)
 
     private func updateSelectedConnectors(kind: String = "connectorStyle", mergeKey: String? = nil, _ transform: (inout ConnectorObject) -> Void) {
-        let ids = Set(selectedConnectorIDs)
+        let ids = scopedSelectedConnectorIDs
         guard !ids.isEmpty else { return }
         perform(kind, mergeKey: mergeKey) { doc in
             DocumentEditing.updateConnectors(ids: ids, in: &doc, transform)
@@ -1206,7 +1230,8 @@ final class EditorModel {
     }
 
     func copyStyle() {
-        if let shape = selectedShapes.first {
+        let scopedShapes = scopedEditableShapeIDs.compactMap { document.shape(withID: $0) }
+        if let shape = scopedShapes.first {
             styleClipboard = StyleSnapshot(
                 fill: shape.fill,
                 stroke: shape.stroke,
@@ -1216,7 +1241,7 @@ final class EditorModel {
                 textStyle: shape.textStyle
             )
             statusMessage = "已复制样式"
-        } else if let connector = selectedConnectors.first {
+        } else if let connector = scopedSelectedConnectorIDs.compactMap({ document.connector(withID: $0) }).first {
             connectorStyleClipboard = connector.style
             statusMessage = "已复制样式"
         }
