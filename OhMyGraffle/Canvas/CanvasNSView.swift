@@ -4,16 +4,45 @@ import OhMyGraffleCore
 
 // MARK: - SwiftUI wrapper
 
-struct CanvasContainer: NSViewRepresentable {
+/// 通过一个小型 SwiftUI View 观察会影响画布绘制的模型属性（缩放/平移/选区/文档修订/焦点请求），
+/// 让工具栏缩放、小地图拖动、搜索跳转等非画布自身事件也能触发 NSViewRepresentable 更新重绘。
+struct CanvasContainer: View {
     let model: EditorModel
     let shortcutRevision: Int
     let editingActive: Bool
+
+    var body: some View {
+        CanvasRepresentable(
+            model: model,
+            shortcutRevision: shortcutRevision,
+            editingActive: editingActive,
+            zoom: model.zoom,
+            pan: model.pan,
+            selection: model.selection,
+            documentRevision: model.documentRevision,
+            selectedWaypoint: model.selectedWaypoint,
+            canvasFocusRequestToken: model.canvasFocusRequestToken
+        )
+    }
+}
+
+private struct CanvasRepresentable: NSViewRepresentable {
+    let model: EditorModel
+    let shortcutRevision: Int
+    let editingActive: Bool
+    let zoom: CGFloat
+    let pan: CGPoint
+    let selection: Set<UUID>
+    let documentRevision: Int
+    let selectedWaypoint: WaypointRef?
+    let canvasFocusRequestToken: Int
 
     func makeNSView(context: Context) -> CanvasNSView {
         let view = CanvasNSView()
         view.model = model
         view.shortcutRevision = shortcutRevision
         view.updateEditingState(editing: editingActive)
+        view.applyFocusRequest(canvasFocusRequestToken)
         return view
     }
 
@@ -21,6 +50,7 @@ struct CanvasContainer: NSViewRepresentable {
         nsView.model = model
         nsView.updateEditingState(editing: editingActive)
         nsView.applyShortcutRevision(shortcutRevision)
+        nsView.applyFocusRequest(canvasFocusRequestToken)
         nsView.needsDisplay = true
     }
 }
@@ -85,8 +115,11 @@ final class CanvasNSView: NSView {
     private var drag: DragMode = .none
     /// 按住式（spring-loaded）模式快捷键：按住临时切换模式，松开回到默认的选择模式。
     private var momentaryTool: ShortcutCommand?
+    /// 触发按住式工具的物理按键码（兼容带修饰键的快捷键，松开该键即复位）。
+    private var momentaryKeyCode: UInt16?
     /// 按住 D（D 模式）：点击画布在该位置创建形状并连线，松开回到选择模式。
     private var duplicateKeyHeld = false
+    private var duplicateKeyCode: UInt16?
     private var duplicatedOnMouseDown = false
     /// Shift 点击加选已在 mouseDown 处理：mouseUp 时不再重复切换。
     private var selectionToggledOnMouseDown = false
@@ -102,6 +135,7 @@ final class CanvasNSView: NSView {
     var shortcutRevision: Int = 0
     private var lastShortcutRevision: Int = 0
     private var wasEditing = false
+    private var lastFocusRequestToken: Int = 0
 
     // MARK: Init / view lifecycle
 
@@ -180,6 +214,20 @@ final class CanvasNSView: NSView {
         needsDisplay = true
     }
 
+    /// 外部（如搜索框收起）请求把第一响应者还给画布。
+    func applyFocusRequest(_ token: Int) {
+        guard token != lastFocusRequestToken else { return }
+        lastFocusRequestToken = token
+        DispatchQueue.main.async { [weak self] in
+            guard let self, let window = self.window else { return }
+            // 若此时用户已经重新聚焦到某个文本输入框，不要把它抢回画布。
+            if let responder = window.firstResponder, responder !== self, responder is NSText { return }
+            if window.firstResponder !== self {
+                window.makeFirstResponder(self)
+            }
+        }
+    }
+
     override func resignFirstResponder() -> Bool {
         resetMomentaryState()
         return super.resignFirstResponder()
@@ -216,10 +264,12 @@ final class CanvasNSView: NSView {
     private func resetMomentaryState() {
         if momentaryTool != nil {
             momentaryTool = nil
+            momentaryKeyCode = nil
             model?.tool = .select
         }
         if duplicateKeyHeld {
             duplicateKeyHeld = false
+            duplicateKeyCode = nil
             model?.tool = .select
         }
         duplicatedOnMouseDown = false
@@ -1060,7 +1110,7 @@ final class CanvasNSView: NSView {
             if rect.width < 4 && rect.height < 4 { return }
             let ids = marqueeSelection(in: rect, model: model)
             if !ids.isEmpty {
-                model.selection = ids
+                model.setSelectionInDocumentOrder(ids)
             } else {
                 model.clearSelection()
             }
@@ -1249,12 +1299,46 @@ final class CanvasNSView: NSView {
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         guard let model else { return super.performKeyEquivalent(with: event) }
         if model.textEditTarget != nil { return super.performKeyEquivalent(with: event) }
+        // 搜索框 / 属性面板文本输入正在编辑时，不抢走它们的快捷键。
+        if let responder = window?.firstResponder, responder !== self, responder is NSText {
+            return super.performKeyEquivalent(with: event)
+        }
         let key = ShortcutKey.from(event: event)
         if let command = model.shortcuts.command(for: key) {
+            if handleMomentaryToolKey(command, key: key, event: event, model: model) {
+                return true
+            }
             execute(command)
             return true
         }
         return super.performKeyEquivalent(with: event)
+    }
+
+    /// 按住式工具快捷键（选择/连接线/文字/抓手 + D 形状模式）。
+    /// 返回 true 表示该按键已被按住式逻辑消费；修饰键组合也走同一套语义。
+    private func handleMomentaryToolKey(_ command: ShortcutCommand, key: ShortcutKey, event: NSEvent, model: EditorModel) -> Bool {
+        if isToolCommand(command) {
+            if !event.isARepeat {
+                if momentaryTool == nil {
+                    momentaryTool = command
+                    momentaryKeyCode = event.keyCode
+                }
+                model.tool = toolMode(for: command)
+            }
+            needsDisplay = true
+            return true
+        }
+        if command == .duplicate {
+            if !event.isARepeat {
+                duplicateKeyHeld = true
+                duplicateKeyCode = event.keyCode
+                model.tool = .shape
+                model.resetShapeToolKind()
+            }
+            needsDisplay = true
+            return true
+        }
+        return false
     }
 
     override func keyDown(with event: NSEvent) {
@@ -1323,7 +1407,9 @@ final class CanvasNSView: NSView {
                 needsDisplay = true
                 return
             case "escape":
-                if !model.groupStack.isEmpty {
+                if model.eyedropperActive {
+                    model.eyedropperActive = false
+                } else if !model.groupStack.isEmpty {
                     model.exitGroup()
                 } else {
                     model.clearSelection()
@@ -1335,28 +1421,8 @@ final class CanvasNSView: NSView {
             }
         }
         if let command = model.shortcuts.command(for: key) {
-            // 按住式模式切换（OmniGraffle 风格）：松开任何模式键都回到默认的「选择模式」。
-            // S 形状模式 / C 连接线模式 / T 文本模式 / 空格 抓手(平移画布) / V 选择模式。
-            if key.modifiers.isEmpty, isToolCommand(command) {
-                if !event.isARepeat {
-                    if momentaryTool == nil {
-                        momentaryTool = command
-                    }
-                    model.tool = toolMode(for: command)
-                }
-                needsDisplay = true
-                return
-            }
-            // D 模式就是「形状」模式的一种：按住 D 时顶部「形状」高亮，
-            // 点击画布在该位置创建形状（复制选中形状样式并连线），松开回到选择模式。
-            // 每次按下 D 都从第一个形状（矩形）开始；按住 D 时按 ↑/↓ 可切换形状种类。
-            if key.modifiers.isEmpty, command == .duplicate {
-                if !event.isARepeat {
-                    duplicateKeyHeld = true
-                    model.tool = .shape
-                    model.resetShapeToolKind()
-                }
-                needsDisplay = true
+            // 按住式模式切换：选择/连接线/文字/抓手及 D 形状模式，松开触发键回到选择模式。
+            if handleMomentaryToolKey(command, key: key, event: event, model: model) {
                 return
             }
             execute(command)
@@ -1383,13 +1449,20 @@ final class CanvasNSView: NSView {
 
     /// 单选了可编辑文字的形状/文本框时直接打字：清空原有文字，以刚输入的字符作为开头进入文字编辑。
     private func beginTypingOnSelectedShape(with typed: String, model: EditorModel) -> Bool {
-        let shapes = model.selectedShapes
-        guard model.selection.count == 1, shapes.count == 1 else { return false }
-        let shape = shapes[0]
-        if case .image = shape.kind { return false }
-        model.beginTextEditing(shapeID: shape.id, initialText: typed)
-        needsDisplay = true
-        return true
+        guard model.selection.count == 1 else { return false }
+        if let shape = model.selectedShapes.first {
+            if case .image = shape.kind { return false }
+            model.beginTextEditing(shapeID: shape.id, initialText: typed)
+            needsDisplay = true
+            return true
+        }
+        if let connector = model.selectedConnectors.first {
+            let position = model.preferredLabelPosition(for: connector)
+            model.beginLabelEditing(connectorID: connector.id, position: position, initialText: typed)
+            needsDisplay = true
+            return true
+        }
+        return false
     }
 
     /// 文字编辑弹层已经打开、但输入框尚未拿到第一响应者（或焦点在画布上）时，
@@ -1402,17 +1475,30 @@ final class CanvasNSView: NSView {
             return
         }
         if key.input == "delete" {
-            if !model.textEditBuffer.isEmpty {
+            if model.textEditSelectAllOnFocus {
+                model.textEditBuffer = ""
+                model.textEditSelectAllOnFocus = false
+            } else if !model.textEditBuffer.isEmpty {
                 model.textEditBuffer.removeLast()
             }
             return
         }
         if key.input == "return" {
-            model.textEditBuffer += "\n"
+            if model.textEditSelectAllOnFocus {
+                model.textEditBuffer = "\n"
+                model.textEditSelectAllOnFocus = false
+            } else {
+                model.textEditBuffer += "\n"
+            }
             return
         }
         if let typed = printableTypedText(from: event) {
-            model.textEditBuffer += typed
+            if model.textEditSelectAllOnFocus {
+                model.textEditBuffer = typed
+                model.textEditSelectAllOnFocus = false
+            } else {
+                model.textEditBuffer += typed
+            }
             return
         }
         super.keyDown(with: event)
@@ -1421,22 +1507,46 @@ final class CanvasNSView: NSView {
     override func keyUp(with event: NSEvent) {
         guard let model else { super.keyUp(with: event); return }
         if model.textEditTarget != nil { super.keyUp(with: event); return }
-        let key = ShortcutKey.from(event: event)
-        if let momentary = momentaryTool, let boundKey = model.shortcuts.key(for: momentary), boundKey == key {
-            model.tool = .select
+        if momentaryTool != nil, momentaryKeyCode == event.keyCode {
             momentaryTool = nil
+            momentaryKeyCode = nil
+            model.tool = .select
             needsDisplay = true
             return
         }
-        if key.modifiers.isEmpty, let command = model.shortcuts.command(for: key), command == .duplicate {
-            if duplicateKeyHeld {
-                duplicateKeyHeld = false
-                model.tool = .select
-                model.resetShapeToolKind()
-            }
+        if duplicateKeyHeld, duplicateKeyCode == event.keyCode {
+            duplicateKeyHeld = false
+            duplicateKeyCode = nil
+            model.tool = .select
+            model.resetShapeToolKind()
+            needsDisplay = true
             return
         }
         super.keyUp(with: event)
+    }
+
+    override func flagsChanged(with event: NSEvent) {
+        guard let model else { super.flagsChanged(with: event); return }
+        if model.textEditTarget != nil { super.flagsChanged(with: event); return }
+        let currentModifiers = ShortcutKey.from(event: event).modifiers
+        if let momentary = momentaryTool,
+           let boundKey = model.shortcuts.key(for: momentary),
+           !boundKey.modifiers.isSubset(of: currentModifiers) {
+            momentaryTool = nil
+            momentaryKeyCode = nil
+            model.tool = .select
+            needsDisplay = true
+        }
+        if duplicateKeyHeld,
+           let boundKey = model.shortcuts.key(for: .duplicate),
+           !boundKey.modifiers.isSubset(of: currentModifiers) {
+            duplicateKeyHeld = false
+            duplicateKeyCode = nil
+            model.tool = .select
+            model.resetShapeToolKind()
+            needsDisplay = true
+        }
+        super.flagsChanged(with: event)
     }
 
     private func execute(_ command: ShortcutCommand) {

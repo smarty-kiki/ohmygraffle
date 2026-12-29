@@ -62,7 +62,10 @@ struct DocumentScreen: View {
             }
         }
         .focusedSceneValue(\.documentActions, DocumentActions(
-            showShortcuts: { activeSheet = .shortcuts }
+            showShortcuts: { activeSheet = .shortcuts },
+            model: model,
+            shortcutRevision: model.shortcuts.revision,
+            documentRevision: model.documentRevision
         ))
     }
 
@@ -300,9 +303,10 @@ struct TextEditOverlay: View {
                 }
                 .bold()
             }
-            TextEditArea(text: $model.textEditBuffer, onCancel: {
+            TextEditArea(text: $model.textEditBuffer, selectAllOnFocus: model.textEditSelectAllOnFocus, onCancel: {
                 model.cancelTextEditing()
             })
+            .id(editIdentity)
             .frame(height: 84)
             .padding(6)
             .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 8))
@@ -322,6 +326,13 @@ struct TextEditOverlay: View {
         switch target {
         case .shape: return "编辑文字"
         case .connectorLabel(_, let position): return "编辑连接线文字标签（\(position.title)）"
+        }
+    }
+
+    private var editIdentity: String {
+        switch target {
+        case .shape(let id): return "shape-\(id.uuidString)"
+        case .connectorLabel(let id, let position): return "label-\(id.uuidString)-\(position.rawValue)"
         }
     }
 }
@@ -468,6 +479,9 @@ struct ToolModeBar: View {
 /// 当前聚焦文档窗口可执行的菜单操作（供顶部菜单栏命令调用）。
 struct DocumentActions {
     var showShortcuts: () -> Void
+    var model: EditorModel?
+    var shortcutRevision: Int = 0
+    var documentRevision: Int = 0
 }
 
 struct DocumentActionsKey: FocusedValueKey {
@@ -481,7 +495,9 @@ extension FocusedValues {
     }
 }
 
-/// 应用菜单（显示应用名称的那一块）里的「快捷键设置…」。
+/// 应用菜单（显示应用名称的那一块）里的「快捷键设置…」，
+/// 以及随快捷键设置动态更新的系统 Edit 菜单（撤销 / 重做、剪切 / 复制 / 粘贴 / 删除 / 全选），
+/// 避免系统默认菜单快捷键绕过自定义设置。
 struct OhMyGraffleCommands: Commands {
     @FocusedValue(\.documentActions) private var actions
 
@@ -493,5 +509,77 @@ struct OhMyGraffleCommands: Commands {
             .keyboardShortcut(",", modifiers: .command)
             .disabled(actions == nil)
         }
+
+        CommandGroup(replacing: .undoRedo) {
+            if let model = actions?.model {
+                let shortcuts = model.shortcuts
+                Button("撤销") {
+                    sendResponderAction(#selector(CanvasNSView.undo(_:)))
+                }
+                .modifier(OptionalKeyboardShortcut(shortcut: shortcuts.key(for: .undo)?.keyboardShortcut))
+
+                Button("逐步撤销") {
+                    model.undoStep()
+                }
+                .modifier(OptionalKeyboardShortcut(shortcut: shortcuts.key(for: .undoStep)?.keyboardShortcut))
+                .disabled(!model.canUndoStep)
+
+                Button("重做") {
+                    sendResponderAction(#selector(CanvasNSView.redo(_:)))
+                }
+                .modifier(OptionalKeyboardShortcut(shortcut: shortcuts.key(for: .redo)?.keyboardShortcut))
+            } else {
+                // 无聚焦文档时的系统默认回退项（保持 Edit 菜单完整）。
+                Button("撤销") { sendResponderAction(#selector(CanvasNSView.undo(_:))) }
+                    .keyboardShortcut("z", modifiers: .command)
+                Button("重做") { sendResponderAction(#selector(CanvasNSView.redo(_:))) }
+                    .keyboardShortcut("z", modifiers: [.command, .shift])
+            }
+        }
+
+        CommandGroup(replacing: .pasteboard) {
+            if let model = actions?.model {
+                let shortcuts = model.shortcuts
+                Button("剪切") {
+                    sendResponderAction(#selector(CanvasNSView.cut(_:)))
+                }
+                .modifier(OptionalKeyboardShortcut(shortcut: shortcuts.key(for: .cut)?.keyboardShortcut))
+
+                Button("复制") {
+                    sendResponderAction(#selector(CanvasNSView.copy(_:)))
+                }
+                .modifier(OptionalKeyboardShortcut(shortcut: shortcuts.key(for: .copy)?.keyboardShortcut))
+
+                Button("粘贴") {
+                    sendResponderAction(#selector(CanvasNSView.paste(_:)))
+                }
+                .modifier(OptionalKeyboardShortcut(shortcut: shortcuts.key(for: .paste)?.keyboardShortcut))
+
+                Button("删除") {
+                    sendResponderAction(#selector(CanvasNSView.delete(_:)))
+                }
+                .modifier(OptionalKeyboardShortcut(shortcut: shortcuts.key(for: .delete)?.keyboardShortcut))
+
+                Button("全选") {
+                    sendResponderAction(#selector(CanvasNSView.selectAll(_:)))
+                }
+                .modifier(OptionalKeyboardShortcut(shortcut: shortcuts.key(for: .selectAll)?.keyboardShortcut))
+            } else {
+                Button("剪切") { sendResponderAction(#selector(CanvasNSView.cut(_:))) }
+                    .keyboardShortcut("x", modifiers: .command)
+                Button("复制") { sendResponderAction(#selector(CanvasNSView.copy(_:))) }
+                    .keyboardShortcut("c", modifiers: .command)
+                Button("粘贴") { sendResponderAction(#selector(CanvasNSView.paste(_:))) }
+                    .keyboardShortcut("v", modifiers: .command)
+                Button("删除") { sendResponderAction(#selector(CanvasNSView.delete(_:))) }
+                Button("全选") { sendResponderAction(#selector(CanvasNSView.selectAll(_:))) }
+                    .keyboardShortcut("a", modifiers: .command)
+            }
+        }
+    }
+
+    /// 标准编辑动作走响应者链：文本框编辑时作用于字段编辑器，否则由画布处理。
+    private func sendResponderAction(_ selector: Selector) {
+        NSApp.sendAction(selector, to: nil, from: nil)
     }
 }

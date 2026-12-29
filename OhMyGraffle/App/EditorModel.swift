@@ -134,6 +134,9 @@ final class EditorModel {
     var document: OmniDocument {
         didSet {
             documentRevision &+= 1
+            if searchHasRun {
+                searchHits = DocumentSearch.search(searchQuery, in: document, resolved: resolvedConnectors)
+            }
             onDocumentChange?(document)
         }
     }
@@ -159,7 +162,17 @@ final class EditorModel {
             selectionOrder.removeAll { !selection.contains($0) }
             let added = selection.subtracting(oldValue)
             if !added.isEmpty {
-                selectionOrder.append(contentsOf: added)
+                // 批量选择（框选 / 全选）时按文档顺序稳定排列，避免 Set 迭代顺序导致 D 模式复制源不确定。
+                let documentRank = Dictionary(
+                    document.allGraphicsRecursive().enumerated().map { ($0.element.id, $0.offset) },
+                    uniquingKeysWith: { first, _ in first }
+                )
+                selectionOrder.append(contentsOf: added.sorted { lhs, rhs in
+                    let l = documentRank[lhs] ?? Int.max
+                    let r = documentRank[rhs] ?? Int.max
+                    if l != r { return l < r }
+                    return lhs.uuidString < rhs.uuidString
+                })
             }
         }
     }
@@ -198,6 +211,8 @@ final class EditorModel {
 
     var textEditTarget: TextEditTarget?
     var textEditBuffer: String = ""
+    /// 文字编辑弹层首次获得焦点时是否全选现有文字（标签点击编辑时为 true；直接打字带入首字时为 false）。
+    var textEditSelectAllOnFocus: Bool = false
 
     // MARK: Viewport (canvas coordinates at view top-left + zoom)
 
@@ -236,12 +251,20 @@ final class EditorModel {
 
     // MARK: Search (K4)
 
-    var searchQuery: String = ""
+    var searchQuery: String = "" {
+        didSet {
+            guard oldValue != searchQuery else { return }
+            searchHits = []
+            searchHasRun = false
+        }
+    }
     var searchHits: [SearchHit] = []
+    @ObservationIgnored private var searchHasRun = false
 
     // 由快捷键触发的界面请求（视图监听这些 token 执行展开搜索 / 导出 / 切换浮层等）。
     var searchRequestToken: Int = 0
     var toggleInspectorRequestToken: Int = 0
+    var canvasFocusRequestToken: Int = 0
 
     // MARK: Init
 
@@ -382,6 +405,18 @@ final class EditorModel {
     /// 当前属性面板筛选范围内是否有可改样式的连接线。
     var inspectorScopeHasEditableConnectors: Bool { !scopedSelectedConnectorIDs.isEmpty }
 
+    /// 当前属性面板筛选范围内可编辑的形状（按文档顺序）。
+    var scopedSelectedShapes: [ShapeObject] {
+        let ids = scopedEditableShapeIDs
+        return document.allShapes().filter { ids.contains($0.id) }
+    }
+
+    /// 当前属性面板筛选范围内可编辑的连接线（按文档顺序）。
+    var scopedSelectedConnectors: [ConnectorObject] {
+        let ids = scopedSelectedConnectorIDs
+        return document.allConnectors().filter { ids.contains($0.id) }
+    }
+
     // MARK: Selection
 
     func select(_ id: UUID, toggle: Bool = false) {
@@ -399,12 +434,20 @@ final class EditorModel {
     }
 
     func selectAll() {
+        let ids: Set<UUID>
         if let container = groupStack.last, let group = document.group(withID: container) {
-            selection = Set(group.children.map(\.id))
+            ids = Set(group.children.map(\.id))
         } else {
-            selection = Set(document.topLevelGraphics().map { $0.graphic.id })
+            ids = Set(document.topLevelGraphics().map { $0.graphic.id })
         }
+        setSelectionInDocumentOrder(ids)
         selectedWaypoint = nil
+    }
+
+    /// 批量设置选区（框选 / 全选），并按文档顺序固定选择顺序，保证 D 模式复制源确定。
+    func setSelectionInDocumentOrder(_ ids: Set<UUID>) {
+        selection = ids
+        selectionOrder = document.allGraphicsRecursive().map(\.id).filter { ids.contains($0) }
     }
 
     func deleteSelection() {
@@ -852,9 +895,9 @@ final class EditorModel {
         }
     }
 
+    /// 自动布局作用到的形状集合：直接选中的形状 + 选中分组内的全部子形状（纯连接线选择时为空）。
     private func selectedShapeIDSet() -> Set<UUID> {
-        let direct = selection.filter { document.shape(withID: $0) != nil }
-        return direct.isEmpty ? Set(editableShapeIDs) : Set(direct)
+        Set(editableShapeIDs)
     }
 
     /// H1 一键自动布局（层级 / 树状）。
@@ -894,9 +937,10 @@ final class EditorModel {
         }
     }
 
-    /// H5 自动连线：按文档顺序把选中的多个形状串成流程。
+    /// H5 自动连线：按文档顺序把选中的多个形状（含选中分组内的子形状）串成流程。
     func autoConnectSelection() {
-        let ordered = document.allShapes().map(\.id).filter { selection.contains($0) }
+        let targets = selectedShapeIDSet()
+        let ordered = document.allShapes().map(\.id).filter { targets.contains($0) }
         guard ordered.count >= 2 else { return }
         var created: [UUID] = []
         perform("auto-connect") { doc in
@@ -980,19 +1024,26 @@ final class EditorModel {
         guard let shape = document.shape(withID: shapeID) else { return }
         selection = [shapeID]
         selectedWaypoint = nil
+        textEditSelectAllOnFocus = false
         textEditBuffer = initialText ?? shape.text
         textEditTarget = .shape(shapeID)
     }
 
-    /// 快捷键「编辑文字」：编辑当前单选形状的文字；单选连接线时编辑它的第一个标签。
+    /// 快捷键「编辑文字」：编辑当前单选形状的文字；单选连接线时编辑其标签（无标签时新建正中标签）。
     func beginTextEditingForSelection() {
         if let shape = selectedShapes.first, selection.count == 1 {
             if case .image = shape.kind { return }
             beginTextEditing(shapeID: shape.id)
-        } else if let connector = selectedConnectors.first, selection.count == 1,
-                  let label = connector.labels.first {
-            beginLabelEditing(connectorID: connector.id, position: label.position)
+        } else if let connector = selectedConnectors.first, selection.count == 1 {
+            beginLabelEditing(connectorID: connector.id, position: preferredLabelPosition(for: connector))
         }
+    }
+
+    /// 单选连接线进行文字编辑时优先使用的标签位置：已有正中标签优先，其次已有标签，否则正中。
+    func preferredLabelPosition(for connector: ConnectorObject) -> ConnectorLabelPosition {
+        if connector.label(at: .middle) != nil { return .middle }
+        if let first = connector.labels.first { return first.position }
+        return .middle
     }
 
     func toggleBoldOnSelection() {
@@ -1010,11 +1061,14 @@ final class EditorModel {
         setUnderline(!shape.textStyle.isUnderlined)
     }
 
-    func beginLabelEditing(connectorID: UUID, position: ConnectorLabelPosition) {
+    func beginLabelEditing(connectorID: UUID, position: ConnectorLabelPosition, initialText: String? = nil) {
         guard let connector = document.connector(withID: connectorID) else { return }
         selection = [connectorID]
         selectedWaypoint = nil
-        textEditBuffer = connector.label(at: position)?.text ?? ""
+        let existingText = connector.label(at: position)?.text
+        // 点击已有标签进入编辑时全选原文字，直接打字即可整体替换；由打字触发的编辑（initialText 非空）把光标放到末尾继续输入。
+        textEditSelectAllOnFocus = (initialText == nil && existingText != nil)
+        textEditBuffer = initialText ?? existingText ?? ""
         textEditTarget = .connectorLabel(connectorID, position)
     }
 
@@ -1022,6 +1076,7 @@ final class EditorModel {
         guard let target = textEditTarget else { return }
         let text = textEditBuffer
         textEditTarget = nil
+        textEditSelectAllOnFocus = false
         switch target {
         case .shape(let id):
             let isTextBlock = document.shape(withID: id)?.isTextBlock ?? false
@@ -1062,6 +1117,7 @@ final class EditorModel {
         let target = textEditTarget
         textEditTarget = nil
         textEditBuffer = ""
+        textEditSelectAllOnFocus = false
         // 文本框（文字块）退出编辑（取消）后如果本身没有文字，同样移除它。
         if case .shape(let id) = target,
            let shape = document.shape(withID: id),
@@ -1194,6 +1250,14 @@ final class EditorModel {
         updateSelectedTextStyle(kind: "alignment") { $0.verticalAlignment = alignment }
     }
 
+    /// 九宫格对齐：一次修改水平 + 垂直对齐，只产生一条撤销步骤。
+    func setTextAlignment(horizontal: TextHorizontalAlignment, vertical: TextVerticalAlignment) {
+        updateSelectedTextStyle(kind: "alignment") { style in
+            style.horizontalAlignment = horizontal
+            style.verticalAlignment = vertical
+        }
+    }
+
     /// Bold 切换时在 PingFang 常规/粗体字体名之间切换（其它字体保持不变，由渲染层加 trait）。
     private static func fontName(base: String, bold: Bool) -> String {
         if base.hasPrefix("PingFangSC") {
@@ -1254,24 +1318,55 @@ final class EditorModel {
         updateSelectedConnectors { $0.style.endArrow = arrow }
     }
 
-    /// 改换起点所在的边（D20：换边后同边其它连接点会自动重排）。
-    func setConnectorSourceSide(_ side: PortSide) {
-        updateSelectedConnectors(kind: "side") { connector in
-            connector.source.side = side
-            if case .orthogonalManual = connector.routing {
-                connector.routing = .orthogonalAuto
+    /// 批量修改所选连接线的起点/终点边；手工折线保留原有折点，并为端点与新折点之间补上正交拐角。
+    private func updateSelectedConnectorSide(_ change: (inout ConnectorObject) -> Void) {
+        let ids = scopedSelectedConnectorIDs
+        guard !ids.isEmpty else { return }
+        perform("side") { doc in
+            for id in ids {
+                doc.updateConnector(id: id) { change(&$0) }
+            }
+            let resolved = ConnectionResolver.resolve(document: doc)
+            for id in ids {
+                guard let connector = doc.connector(withID: id),
+                      case .orthogonalManual(let waypoints) = connector.routing,
+                      !waypoints.isEmpty,
+                      let r = resolved[id] else { continue }
+                var full: [CGPoint] = [r.startPoint]
+                if let first = waypoints.first,
+                   abs(first.x - r.startPoint.x) > 0.5, abs(first.y - r.startPoint.y) > 0.5 {
+                    let elbow: CGPoint
+                    switch r.sourceSide {
+                    case .top, .bottom: elbow = CGPoint(x: r.startPoint.x, y: first.y)
+                    case .left, .right: elbow = CGPoint(x: first.x, y: r.startPoint.y)
+                    }
+                    full.append(elbow)
+                }
+                full.append(contentsOf: waypoints)
+                if let last = waypoints.last,
+                   abs(last.x - r.endPoint.x) > 0.5, abs(last.y - r.endPoint.y) > 0.5 {
+                    let elbow: CGPoint
+                    switch r.targetSide {
+                    case .top, .bottom: elbow = CGPoint(x: r.endPoint.x, y: last.y)
+                    case .left, .right: elbow = CGPoint(x: last.x, y: r.endPoint.y)
+                    }
+                    full.append(elbow)
+                }
+                full.append(r.endPoint)
+                let inner = Array(OrthogonalRouter.simplify(full).dropFirst().dropLast())
+                doc.updateConnector(id: id) { $0.routing = .orthogonalManual(waypoints: inner) }
             }
         }
     }
 
-    /// 改换终点所在的边（D20：换边后同边其它连接点会自动重排）。
+    /// 改换起点所在的边（D20：换边后同边其它连接点会自动重排；手工折线保留折点）。
+    func setConnectorSourceSide(_ side: PortSide) {
+        updateSelectedConnectorSide { $0.source.side = side }
+    }
+
+    /// 改换终点所在的边（D20：换边后同边其它连接点会自动重排；手工折线保留折点）。
     func setConnectorTargetSide(_ side: PortSide) {
-        updateSelectedConnectors(kind: "side") { connector in
-            connector.target.side = side
-            if case .orthogonalManual = connector.routing {
-                connector.routing = .orthogonalAuto
-            }
-        }
+        updateSelectedConnectorSide { $0.target.side = side }
     }
 
     /// 删除指定位置的标签（其它位置的标签保留）。
@@ -1394,7 +1489,7 @@ final class EditorModel {
             opacity: source.opacity,
             textStyle: source.textStyle
         )
-        let targets = editableShapeIDs.filter { $0 != shapeID }
+        let targets = scopedEditableShapeIDs.filter { $0 != shapeID }
         guard !targets.isEmpty else {
             selection = [shapeID]
             statusMessage = "请先选中要套用样式的形状，再用吸管点选来源形状"
@@ -1425,14 +1520,37 @@ final class EditorModel {
     // MARK: Search (K4)
 
     func runSearch() {
-        searchHits = DocumentSearch.search(searchQuery, in: document)
+        searchHasRun = true
+        searchHits = DocumentSearch.search(searchQuery, in: document, resolved: resolvedConnectors)
     }
 
-    func selectSearchHit(_ hit: SearchHit) {
+    @discardableResult
+    func selectSearchHit(_ hit: SearchHit) -> Bool {
+        guard document.graphic(withID: hit.objectID) != nil else { return false }
         selection = [hit.objectID]
         selectedWaypoint = nil
         groupStack = []
         centerOn(rect: hit.anchorRect.expanded(by: 120))
+        return true
+    }
+
+    func updateSearchQuery(_ query: String) {
+        searchQuery = query
+        searchHits = []
+        searchHasRun = false
+    }
+
+    func clearSearch() {
+        if !searchQuery.isEmpty {
+            searchQuery = ""
+        }
+        searchHits = []
+        searchHasRun = false
+    }
+
+    /// 请求把键盘焦点还给画布（搜索框收起后恢复方向键 / 按住式快捷键响应）。
+    func requestCanvasFocus() {
+        canvasFocusRequestToken &+= 1
     }
 
 }

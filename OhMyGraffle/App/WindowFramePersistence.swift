@@ -109,6 +109,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func isDocumentWindow(_ window: NSWindow) -> Bool {
         guard window.styleMask.contains(.titled),
               !(window is NSPanel),
+              !window.isSheet,
+              window.sheetParent == nil,
               !window.styleMask.contains(.fullScreen) else { return false }
         return window.frame.width >= 400 && window.frame.height >= 250
     }

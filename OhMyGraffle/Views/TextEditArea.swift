@@ -6,6 +6,7 @@ import AppKit
 /// ESC 通过 `cancelOperation` 交给调用方取消编辑。
 struct TextEditArea: NSViewRepresentable {
     @Binding var text: String
+    var selectAllOnFocus: Bool = false
     var onCancel: () -> Void
 
     final class Coordinator: NSObject, NSTextViewDelegate {
@@ -22,7 +23,11 @@ struct TextEditArea: NSViewRepresentable {
                 window.makeFirstResponder(textView)
             }
             let length = (textView.string as NSString).length
-            textView.setSelectedRange(NSRange(location: length, length: 0))
+            if parent.selectAllOnFocus {
+                textView.setSelectedRange(NSRange(location: 0, length: length))
+            } else {
+                textView.setSelectedRange(NSRange(location: length, length: 0))
+            }
         }
 
         func textDidChange(_ notification: Notification) {
@@ -83,7 +88,11 @@ struct TextEditArea: NSViewRepresentable {
         if textView.string != text {
             textView.string = text
             let length = (text as NSString).length
-            textView.setSelectedRange(NSRange(location: length, length: 0))
+            if selectAllOnFocus {
+                textView.setSelectedRange(NSRange(location: 0, length: length))
+            } else {
+                textView.setSelectedRange(NSRange(location: length, length: 0))
+            }
         }
     }
 }

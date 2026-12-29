@@ -369,6 +369,14 @@ final class ShortcutSettings {
 
     func reset(_ command: ShortcutCommand) {
         overrides.removeValue(forKey: command.rawValue)
+        // 恢复默认时，如果默认快捷键已被其它命令的自定义覆盖占用，一并清除那个覆盖，避免产生重复快捷键。
+        if let defaultKey = command.defaultKey {
+            for other in ShortcutCommand.allCases where other != command {
+                if overrides[other.rawValue] == defaultKey {
+                    overrides.removeValue(forKey: other.rawValue)
+                }
+            }
+        }
         revision += 1
         save()
     }

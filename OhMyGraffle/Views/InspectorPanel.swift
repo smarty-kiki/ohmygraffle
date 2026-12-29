@@ -716,8 +716,10 @@ struct InspectorPanel: View {
             shapeStyleControls(shape)
         }
 
-        actionSection("编辑文字与排版", symbol: "textformat.size", hint: "修改文字内容、字体、颜色与对齐方式") {
-            textStyleControls(shape, showContent: true)
+        if !shape.isImage {
+            actionSection("编辑文字与排版", symbol: "textformat.size", hint: "修改文字内容、字体、颜色与对齐方式") {
+                textStyleControls(shape, showContent: true)
+            }
         }
     }
 
@@ -906,8 +908,7 @@ struct InspectorPanel: View {
                             let selected = shape.textStyle.horizontalAlignment == anchor.h
                                 && shape.textStyle.verticalAlignment == anchor.v
                             Button {
-                                model.setTextHorizontalAlignment(anchor.h)
-                                model.setTextVerticalAlignment(anchor.v)
+                                model.setTextAlignment(horizontal: anchor.h, vertical: anchor.v)
                             } label: {
                                 ZStack(alignment: alignment(h: anchor.h, v: anchor.v)) {
                                     RoundedRectangle(cornerRadius: 4)
@@ -1021,75 +1022,7 @@ struct InspectorPanel: View {
         }
 
         actionSection("设置箭头与线条样式", symbol: "arrow.up.right", hint: "起点/终点箭头、颜色、粗细、虚实与拐角") {
-            HStack(spacing: 6) {
-                Text("起点").font(.caption).foregroundStyle(.secondary).frame(width: 30, alignment: .leading)
-                Picker("", selection: Binding(get: { connector.style.startArrow }, set: { model.setConnectorStartArrow($0) })) {
-                    Text("无").tag(ArrowStyle.none)
-                    Text("实心箭头").tag(ArrowStyle.filled)
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-            }
-            HStack(spacing: 6) {
-                Text("终点").font(.caption).foregroundStyle(.secondary).frame(width: 30, alignment: .leading)
-                Picker("", selection: Binding(get: { connector.style.endArrow }, set: { model.setConnectorEndArrow($0) })) {
-                    Text("无").tag(ArrowStyle.none)
-                    Text("实心箭头").tag(ArrowStyle.filled)
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-            }
-
-            ColorPicker(
-                "颜色",
-                selection: Binding(
-                    get: { connector.style.stroke.color.swiftUIColor },
-                    set: { c in model.setConnectorColor(RGBAColor(c), mergeKey: "connColor") }
-                )
-            )
-            .font(.footnote)
-
-            HStack {
-                Text("粗细").font(.caption).foregroundStyle(.secondary)
-                Slider(
-                    value: Binding(
-                        get: { connector.style.stroke.width },
-                        set: { v in model.setConnectorWidth(v, mergeKey: "connWidth") }
-                    ),
-                    in: 0.5...12
-                )
-                Text(String(format: "%.1f", connector.style.stroke.width))
-                    .font(.caption.monospacedDigit())
-                    .frame(width: 30, alignment: .trailing)
-            }
-
-            Picker(
-                "虚线",
-                selection: Binding(
-                    get: { dashKind(connector.style.stroke.dash) },
-                    set: { k in model.setConnectorDash(dashPattern(k)) }
-                )
-            ) {
-                Text("实线").tag(0)
-                Text("虚线").tag(1)
-                Text("点线").tag(2)
-            }
-            .pickerStyle(.segmented)
-            .font(.footnote)
-
-            HStack {
-                Text("拐角圆角").font(.caption).foregroundStyle(.secondary)
-                Slider(
-                    value: Binding(
-                        get: { connector.style.stroke.cornerRadius },
-                        set: { v in model.setConnectorCornerRadius(v, mergeKey: "connCorner") }
-                    ),
-                    in: 0...24
-                )
-                Text("\(Int(connector.style.stroke.cornerRadius))")
-                    .font(.caption.monospacedDigit())
-                    .frame(width: 24, alignment: .trailing)
-            }
+            connectorAppearanceControls(connector)
         }
 
         actionSection("添加或编辑文字标签", symbol: "tag", hint: "点击线条的起点、正中、终点三段可添加标签；再次点击标签可编辑，清空文字即可删除") {
@@ -1176,24 +1109,94 @@ struct InspectorPanel: View {
         }
     }
 
+    /// 单个 / 多条连接线共用的箭头与线条样式控件（setter 均作用于当前属性面板筛选范围内的连接线）。
+    @ViewBuilder
+    private func connectorAppearanceControls(_ connector: ConnectorObject) -> some View {
+        HStack(spacing: 6) {
+            Text("起点").font(.caption).foregroundStyle(.secondary).frame(width: 30, alignment: .leading)
+            Picker("", selection: Binding(get: { connector.style.startArrow }, set: { model.setConnectorStartArrow($0) })) {
+                Text("无").tag(ArrowStyle.none)
+                Text("实心箭头").tag(ArrowStyle.filled)
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+        }
+        HStack(spacing: 6) {
+            Text("终点").font(.caption).foregroundStyle(.secondary).frame(width: 30, alignment: .leading)
+            Picker("", selection: Binding(get: { connector.style.endArrow }, set: { model.setConnectorEndArrow($0) })) {
+                Text("无").tag(ArrowStyle.none)
+                Text("实心箭头").tag(ArrowStyle.filled)
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+        }
+
+        ColorPicker(
+            "颜色",
+            selection: Binding(
+                get: { connector.style.stroke.color.swiftUIColor },
+                set: { c in model.setConnectorColor(RGBAColor(c), mergeKey: "connColor") }
+            )
+        )
+        .font(.footnote)
+
+        HStack {
+            Text("粗细").font(.caption).foregroundStyle(.secondary)
+            Slider(
+                value: Binding(
+                    get: { connector.style.stroke.width },
+                    set: { v in model.setConnectorWidth(v, mergeKey: "connWidth") }
+                ),
+                in: 0.5...12
+            )
+            Text(String(format: "%.1f", connector.style.stroke.width))
+                .font(.caption.monospacedDigit())
+                .frame(width: 30, alignment: .trailing)
+        }
+
+        Picker(
+            "虚线",
+            selection: Binding(
+                get: { dashKind(connector.style.stroke.dash) },
+                set: { k in model.setConnectorDash(dashPattern(k)) }
+            )
+        ) {
+            Text("实线").tag(0)
+            Text("虚线").tag(1)
+            Text("点线").tag(2)
+        }
+        .pickerStyle(.segmented)
+        .font(.footnote)
+
+        HStack {
+            Text("拐角圆角").font(.caption).foregroundStyle(.secondary)
+            Slider(
+                value: Binding(
+                    get: { connector.style.stroke.cornerRadius },
+                    set: { v in model.setConnectorCornerRadius(v, mergeKey: "connCorner") }
+                ),
+                in: 0...24
+            )
+            Text("\(Int(connector.style.stroke.cornerRadius))")
+                .font(.caption.monospacedDigit())
+                .frame(width: 24, alignment: .trailing)
+        }
+    }
+
     @ViewBuilder
     private func bulkConnectorSections() -> some View {
-        actionSection("批量设置线条（\(model.selectedConnectors.count) 条）", symbol: "arrow.up.right", hint: "为所选线条统一设置箭头") {
-            Text("多条连接线：可在此批量设置箭头、颜色与粗细。")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-            HStack(spacing: 8) {
-                Button("起点：无") { model.setConnectorStartArrow(.none) }
-                Button("起点：实心") { model.setConnectorStartArrow(.filled) }
+        let connectors = model.scopedSelectedConnectors
+        actionSection("批量设置线条（\(connectors.count) 条）", symbol: "arrow.up.right", hint: "为所选线条统一设置箭头、颜色、粗细、虚实与拐角") {
+            if let template = connectors.first {
+                Text("多条连接线：以下修改会应用到所选线条。")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                connectorAppearanceControls(template)
+            } else {
+                Text("没有可批量设置的连接线。")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
             }
-            .buttonStyle(.bordered)
-            .font(.caption)
-            HStack(spacing: 8) {
-                Button("终点：无") { model.setConnectorEndArrow(.none) }
-                Button("终点：实心") { model.setConnectorEndArrow(.filled) }
-            }
-            .buttonStyle(.bordered)
-            .font(.caption)
         }
     }
 
@@ -1314,42 +1317,48 @@ struct NumberField: View {
 struct PaletteSection: View {
     var model: EditorModel
 
+    private var showsShapeStyleTools: Bool {
+        model.inspectorScopeHasEditableShapes
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("样式预设").font(.subheadline).bold()
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 88), spacing: 8)], spacing: 8) {
-                ForEach(EditorModel.shapePresets) { preset in
-                    Button {
-                        model.applyShapePreset(preset)
-                    } label: {
-                        HStack(spacing: 4) {
-                            RoundedRectangle(cornerRadius: 4)
-                                .fill(preset.fill.color?.swiftUIColor ?? Color.clear)
-                                .frame(width: 16, height: 16)
-                                .overlay(RoundedRectangle(cornerRadius: 4).stroke(Color.secondary.opacity(0.5), lineWidth: 0.5))
-                            Text(preset.name)
-                                .font(.caption)
-                                .lineLimit(1)
+            if showsShapeStyleTools {
+                Text("样式预设").font(.subheadline).bold()
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 88), spacing: 8)], spacing: 8) {
+                    ForEach(EditorModel.shapePresets) { preset in
+                        Button {
+                            model.applyShapePreset(preset)
+                        } label: {
+                            HStack(spacing: 4) {
+                                RoundedRectangle(cornerRadius: 4)
+                                    .fill(preset.fill.color?.swiftUIColor ?? Color.clear)
+                                    .frame(width: 16, height: 16)
+                                    .overlay(RoundedRectangle(cornerRadius: 4).stroke(Color.secondary.opacity(0.5), lineWidth: 0.5))
+                                Text(preset.name)
+                                    .font(.caption)
+                                    .lineLimit(1)
+                            }
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 5)
+                            .padding(.horizontal, 4)
+                            .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 6))
                         }
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 5)
-                        .padding(.horizontal, 4)
-                        .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 6))
+                        .buttonStyle(.plain)
                     }
-                    .buttonStyle(.plain)
                 }
-            }
 
-            HStack(spacing: 6) {
-                Button {
-                    model.beginEyedropper()
-                } label: {
-                    Label("吸管", systemImage: "eyedropper")
+                HStack(spacing: 6) {
+                    Button {
+                        model.beginEyedropper()
+                    } label: {
+                        Label("吸管", systemImage: "eyedropper")
+                    }
+                    .font(.caption)
                 }
-                .font(.caption)
+                .buttonStyle(.bordered)
+                .controlSize(.small)
             }
-            .buttonStyle(.bordered)
-            .controlSize(.small)
 
             Text("调色板").font(.subheadline).bold()
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 6), spacing: 6) {
@@ -1397,8 +1406,8 @@ struct PaletteSection: View {
     }
 
     private var currentColor: RGBAColor {
-        if let shape = model.selectedShapes.first, let color = shape.fill.color { return color }
-        if let connector = model.selectedConnectors.first { return connector.style.stroke.color }
+        if let shape = model.scopedSelectedShapes.first, let color = shape.fill.color { return color }
+        if let connector = model.scopedSelectedConnectors.first { return connector.style.stroke.color }
         return RGBAColor(red: 0.3, green: 0.4, blue: 0.88)
     }
 

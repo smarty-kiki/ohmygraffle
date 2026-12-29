@@ -27,6 +27,13 @@ struct InlineSearchBar: View {
         .onChange(of: model.searchRequestToken) { _, _ in
             expand()
         }
+        .onChange(of: model.searchHits.count) { _, count in
+            if count == 0 {
+                currentIndex = 0
+            } else if currentIndex >= count {
+                currentIndex = count - 1
+            }
+        }
     }
 
     private var collapsedButton: some View {
@@ -98,11 +105,8 @@ struct InlineSearchBar: View {
         submittedQuery = ""
         hasSearched = false
         currentIndex = 0
-        if !model.searchHits.isEmpty {
-            model.searchHits = []
-        }
-        if model.searchQuery != newValue {
-            model.searchQuery = newValue
+        if model.searchQuery != newValue || !model.searchHits.isEmpty {
+            model.updateSearchQuery(newValue)
         }
     }
 
@@ -137,10 +141,10 @@ struct InlineSearchBar: View {
         submittedQuery = ""
         hasSearched = false
         currentIndex = 0
-        model.searchQuery = ""
-        model.searchHits = []
+        model.clearSearch()
         isFocused = false
         isExpanded = false
+        model.requestCanvasFocus()
     }
 }
 

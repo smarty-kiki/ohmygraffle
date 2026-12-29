@@ -17,16 +17,20 @@ struct ShortcutsSettingsView: View {
         GridItem(.flexible(), spacing: 12)
     ]
 
-    private static let fixedShortcuts: [(title: String, key: String, detail: String)] = [
-        ("移动选中对象", "↑ ↓ ← →", "每次移动 10 像素"),
-        ("精细移动选中对象", "⇧ + ↑ ↓ ← →", "每次移动 1 像素"),
-        ("切换形状种类", "形状模式 + ↑ ↓", "按住形状快捷键期间切换待绘制的形状"),
-        ("取消 / 关闭", "Esc", "取消文字编辑、退出分组、清除选择或折叠搜索"),
-        ("编辑文字 / 加折点", "双击", "双击形状或文本框编辑文字；双击连接线加折点或标签"),
-        ("缩放画布", "⌘ + 滚轮 / 捏合", "缩放视图；双指滚动平移画布"),
-        ("平移画布", "空格 + 拖动", "按住空格后拖动画布（抓手）"),
-        ("打开快捷键设置", "⌘ ,", "从顶部应用菜单打开本界面")
-    ]
+    private var fixedShortcuts: [(title: String, key: String, detail: String)] {
+        let handKey = model.shortcuts.key(for: .toolHand)?.display
+        let panKey = handKey.map { "\($0) + 拖动" } ?? "未设置"
+        return [
+            ("移动选中对象", "↑ ↓ ← →", "每次移动 10 像素"),
+            ("精细移动选中对象", "⇧ + ↑ ↓ ← →", "每次移动 1 像素"),
+            ("切换形状种类", "形状模式 + ↑ ↓", "按住形状快捷键期间切换待绘制的形状"),
+            ("取消 / 关闭", "Esc", "取消文字编辑、退出分组、清除选择或折叠搜索"),
+            ("编辑文字 / 加折点", "双击", "双击形状或文本框编辑文字；双击连接线加折点或标签"),
+            ("缩放画布", "⌘ + 滚轮 / 捏合", "缩放视图；双指滚动平移画布"),
+            ("平移画布", panKey, "按住抓手工具快捷键后拖动画布平移视图"),
+            ("打开快捷键设置", "⌘ ,", "从顶部应用菜单打开本界面")
+        ]
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -290,7 +294,7 @@ struct ShortcutsSettingsView: View {
                     .font(.headline)
             }
             LazyVGrid(columns: columns, spacing: 8) {
-                ForEach(Array(Self.fixedShortcuts.enumerated()), id: \.offset) { _, item in
+                ForEach(Array(fixedShortcuts.enumerated()), id: \.offset) { _, item in
                     HStack(spacing: 8) {
                         VStack(alignment: .leading, spacing: 1) {
                             Text(item.title)
@@ -402,7 +406,7 @@ struct ShortcutsSettingsView: View {
         }
         guard !key.input.isEmpty else { return }
         if isReservedFixedKey(key) {
-            conflictMessage = "「\(key.display)」被固定快捷键占用，请换一个"
+            conflictMessage = "「\(key.display)」被固定快捷键或系统菜单占用，请换一个"
             return
         }
         if let existing = model.shortcuts.command(for: key), existing != command {
@@ -421,6 +425,24 @@ struct ShortcutsSettingsView: View {
         }
         if key.input == "escape" && key.modifiers.isEmpty { return true }
         if key.input == "," && key.modifiers == [.command] { return true }
+        // 未替换的系统菜单快捷键（文件 / 窗口 / 应用菜单）不能分配给自定义操作，否则会被系统菜单优先拦截。
+        let systemMenuCombos: [(String, Set<ShortcutModifier>)] = [
+            ("n", [.command]),
+            ("o", [.command]),
+            ("s", [.command]),
+            ("s", [.command, .option]),
+            ("s", [.command, .shift]),
+            ("s", [.command, .option, .shift]),
+            ("w", [.command]),
+            ("w", [.command, .shift]),
+            ("q", [.command]),
+            ("m", [.command]),
+            ("h", [.command]),
+            ("h", [.command, .option])
+        ]
+        if systemMenuCombos.contains(where: { $0.0 == key.input && $0.1 == key.modifiers }) {
+            return true
+        }
         return false
     }
 }
