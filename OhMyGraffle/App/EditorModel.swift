@@ -213,8 +213,6 @@ final class EditorModel {
 
     // MARK: D19 Style tools
 
-    var styleClipboard: StyleSnapshot?
-    var connectorStyleClipboard: ConnectorStyle?
     var eyedropperActive = false
     var recentColors: [RGBAColor] = []
 
@@ -243,7 +241,6 @@ final class EditorModel {
 
     // 由快捷键触发的界面请求（视图监听这些 token 执行展开搜索 / 导出 / 切换浮层等）。
     var searchRequestToken: Int = 0
-    var shortcutsSettingsRequestToken: Int = 0
     var toggleInspectorRequestToken: Int = 0
 
     // MARK: Init
@@ -802,10 +799,6 @@ final class EditorModel {
         perform("distribute") { doc in DocumentEditing.distribute(ids: ids, axis: axis, in: &doc) }
     }
 
-    func reorderSelection(_ operation: ZOrderOperation) {
-        let ids = selection
-        perform("zorder") { doc in DocumentEditing.reorder(ids: ids, operation: operation, in: &doc) }
-    }
 
     /// 参与「对齐与分布 / 层级与组合」的形状类对象：形状（含文本、图片、泳道）与群组，不含连接线。
     var selectedShapeLikeIDs: Set<UUID> {
@@ -1281,29 +1274,6 @@ final class EditorModel {
         }
     }
 
-    /// 在指定正式位置添加默认标签（属性面板按钮 / 便捷入口）。
-    func addConnectorLabel(at position: ConnectorLabelPosition = .middle) {
-        updateSelectedConnectors(kind: "label") { connector in
-            if connector.label(at: position) == nil {
-                connector.setLabel(ConnectorLabel(text: "标签", position: position), at: position)
-            }
-        }
-    }
-
-    /// 设置指定位置的标签文字；文字为空时移除该位置的标签。
-    func setConnectorLabelText(_ text: String, at position: ConnectorLabelPosition) {
-        let isEmpty = text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        updateSelectedConnectors(kind: "label") { connector in
-            if isEmpty {
-                connector.setLabel(nil, at: position)
-            } else {
-                var label = connector.label(at: position) ?? ConnectorLabel(text: text, position: position)
-                label.text = text
-                connector.setLabel(label, at: position)
-            }
-        }
-    }
-
     /// 删除指定位置的标签（其它位置的标签保留）。
     func removeConnectorLabel(at position: ConnectorLabelPosition) {
         updateSelectedConnectors(kind: "label") { $0.setLabel(nil, at: position) }
@@ -1405,44 +1375,6 @@ final class EditorModel {
         if let color = preset.fill.color { addRecentColor(color) }
     }
 
-    func copyStyle() {
-        let scopedShapes = scopedEditableShapeIDs.compactMap { document.shape(withID: $0) }
-        if let shape = scopedShapes.first {
-            styleClipboard = StyleSnapshot(
-                fill: shape.fill,
-                stroke: shape.stroke,
-                shadow: shape.shadow,
-                cornerRadius: shape.cornerRadius,
-                opacity: shape.opacity,
-                textStyle: shape.textStyle
-            )
-            statusMessage = "已复制样式"
-        } else if let connector = scopedSelectedConnectorIDs.compactMap({ document.connector(withID: $0) }).first {
-            connectorStyleClipboard = connector.style
-            statusMessage = "已复制样式"
-        }
-    }
-
-    var canPasteStyle: Bool {
-        styleClipboard != nil || connectorStyleClipboard != nil
-    }
-
-    func pasteStyle() {
-        if let snap = styleClipboard, !editableShapeIDs.isEmpty {
-            updateSelectedShapes(kind: "pasteStyle") { shape in
-                shape.fill = snap.fill
-                shape.stroke = snap.stroke
-                shape.shadow = snap.shadow
-                shape.cornerRadius = snap.cornerRadius
-                shape.opacity = snap.opacity
-                shape.textStyle = snap.textStyle
-            }
-        }
-        if let style = connectorStyleClipboard, !selectedConnectorIDs.isEmpty {
-            updateSelectedConnectors(kind: "pasteStyle") { $0.style = style }
-        }
-    }
-
     func beginEyedropper() {
         eyedropperActive = true
         statusMessage = "吸管：点选一个形状取样式"
@@ -1463,24 +1395,23 @@ final class EditorModel {
             textStyle: source.textStyle
         )
         let targets = editableShapeIDs.filter { $0 != shapeID }
-        if !targets.isEmpty {
-            let ids = Set(targets)
-            perform("eyedropper") { doc in
-                DocumentEditing.updateShapes(ids: ids, in: &doc) { shape in
-                    shape.fill = snap.fill
-                    shape.stroke = snap.stroke
-                    shape.shadow = snap.shadow
-                    shape.cornerRadius = snap.cornerRadius
-                    shape.opacity = snap.opacity
-                    shape.textStyle = snap.textStyle
-                }
-            }
-            statusMessage = "已套用样式"
-        } else {
-            styleClipboard = snap
+        guard !targets.isEmpty else {
             selection = [shapeID]
-            statusMessage = "已取样式：选中其它形状后点「粘贴样式」"
+            statusMessage = "请先选中要套用样式的形状，再用吸管点选来源形状"
+            return true
         }
+        let ids = Set(targets)
+        perform("eyedropper") { doc in
+            DocumentEditing.updateShapes(ids: ids, in: &doc) { shape in
+                shape.fill = snap.fill
+                shape.stroke = snap.stroke
+                shape.shadow = snap.shadow
+                shape.cornerRadius = snap.cornerRadius
+                shape.opacity = snap.opacity
+                shape.textStyle = snap.textStyle
+            }
+        }
+        statusMessage = "已套用样式"
         return true
     }
 

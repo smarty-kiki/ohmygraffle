@@ -40,7 +40,7 @@ struct DocumentScreen: View {
     @State private var toastTask: Task<Void, Never>?
 
     enum ActiveSheet: String, Identifiable {
-        case layers, shortcuts
+        case shortcuts
         var id: String { rawValue }
     }
 
@@ -55,9 +55,6 @@ struct DocumentScreen: View {
         }
         .onChange(of: model.statusMessage) { _, newValue in
             scheduleStatusClear(newValue)
-        }
-        .onChange(of: model.shortcutsSettingsRequestToken) { _, _ in
-            activeSheet = .shortcuts
         }
         .onChange(of: model.toggleInspectorRequestToken) { _, _ in
             withAnimation(.easeInOut(duration: 0.18)) {
@@ -163,14 +160,14 @@ struct DocumentScreen: View {
                     } label: {
                         Label("撤销", systemImage: "arrow.uturn.backward")
                     }
-                    .keyboardShortcut("z", modifiers: .command)
+                    .modifier(OptionalKeyboardShortcut(shortcut: model.shortcuts.key(for: .undo)?.keyboardShortcut))
                     .disabled(!model.canUndo)
                     Button {
                         model.undoStep()
                     } label: {
                         Label("逐步撤销", systemImage: "arrow.uturn.backward.circle")
                     }
-                    .keyboardShortcut("z", modifiers: [.command, .option])
+                    .modifier(OptionalKeyboardShortcut(shortcut: model.shortcuts.key(for: .undoStep)?.keyboardShortcut))
                     .disabled(!model.canUndoStep)
                 }
                 Section {
@@ -179,7 +176,7 @@ struct DocumentScreen: View {
                     } label: {
                         Label("重做", systemImage: "arrow.uturn.forward")
                     }
-                    .keyboardShortcut("z", modifiers: [.command, .shift])
+                    .modifier(OptionalKeyboardShortcut(shortcut: model.shortcuts.key(for: .redo)?.keyboardShortcut))
                     .disabled(!model.canRedo)
                 }
             } label: {
@@ -189,13 +186,13 @@ struct DocumentScreen: View {
 
             Menu {
                 Button { model.zoomIn() } label: { Label("放大", systemImage: "plus.magnifyingglass") }
-                    .keyboardShortcut("+", modifiers: .command)
+                    .modifier(OptionalKeyboardShortcut(shortcut: model.shortcuts.key(for: .zoomIn)?.keyboardShortcut))
                 Button { model.zoomOut() } label: { Label("缩小", systemImage: "minus.magnifyingglass") }
-                    .keyboardShortcut("-", modifiers: .command)
+                    .modifier(OptionalKeyboardShortcut(shortcut: model.shortcuts.key(for: .zoomOut)?.keyboardShortcut))
                 Button { model.zoomActualSize() } label: { Label("实际大小（100%）", systemImage: "1.magnifyingglass") }
-                    .keyboardShortcut("0", modifiers: .command)
+                    .modifier(OptionalKeyboardShortcut(shortcut: model.shortcuts.key(for: .zoomActualSize)?.keyboardShortcut))
                 Button { model.zoomToFit() } label: { Label("适应内容", systemImage: "arrow.up.left.and.arrow.down.right") }
-                    .keyboardShortcut("1", modifiers: .command)
+                    .modifier(OptionalKeyboardShortcut(shortcut: model.shortcuts.key(for: .zoomToFit)?.keyboardShortcut))
             } label: {
                 Image(systemName: "plus.magnifyingglass")
             }
@@ -223,8 +220,6 @@ struct DocumentScreen: View {
     @ViewBuilder
     private func sheetContent(_ sheet: ActiveSheet) -> some View {
         switch sheet {
-        case .layers:
-            LayerPanel(model: model)
         case .shortcuts:
             ShortcutsSettingsView(model: model)
         }
@@ -251,7 +246,7 @@ struct DocumentScreen: View {
     private var eyedropperBanner: some View {
         HStack(spacing: 8) {
             Image(systemName: "eyedropper")
-            Text("吸管：点选一个形状取样式")
+            Text("吸管：先选中要套用样式的形状，再点选来源形状")
             Button("取消") {
                 model.eyedropperActive = false
             }
@@ -430,7 +425,7 @@ struct ToolModeBar: View {
                 }
             }
             Divider()
-            Text("按住快捷键进入对应模式，松开后回到选择模式。鼠标点击按钮不会切换模式。\n快捷键可在「⋯ › 快捷键设置…」中自定义。")
+            Text("按住快捷键进入对应模式，松开后回到选择模式。鼠标点击按钮不会切换模式。\n快捷键可在应用菜单「OhMyGraffle › 快捷键设置…」中自定义。")
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)

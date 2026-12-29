@@ -77,9 +77,7 @@ final class CanvasNSView: NSView {
         case editLabel(UUID, ConnectorLabelPosition)
         case deleteLabel(UUID, ConnectorLabelPosition)
         case duplicate, copy, cut, delete
-        case copyStyle, pasteStyle
         case group, ungroup
-        case bringToFront, sendToBack
         case paste, selectAll, zoomToFit
     }
 
@@ -1516,6 +1514,10 @@ final class CanvasNSView: NSView {
             item.isEnabled = enabled
             menu.addItem(item)
         }
+        func addWithShortcut(_ title: String, command: ShortcutCommand, _ action: ContextAction, enabled: Bool = true) {
+            let suffix = model.shortcuts.key(for: command)?.display
+            add(suffix.map { "\(title)  \($0)" } ?? title, action, enabled: enabled)
+        }
         func separator() {
             menu.addItem(.separator())
         }
@@ -1543,23 +1545,20 @@ final class CanvasNSView: NSView {
                 }
             }
             separator()
-            add("复制克隆  D", .duplicate)
-            add("复制  ⌘C", .copy)
-            add("剪切  ⌘X", .cut)
-            add("删除  ⌫", .delete)
+            add("复制克隆", .duplicate)
+            addWithShortcut("复制", command: .copy, .copy)
+            addWithShortcut("剪切", command: .cut, .cut)
+            addWithShortcut("删除", command: .delete, .delete)
             separator()
-            add("创建分组  ⌘G", .group)
+            addWithShortcut("创建分组", command: .group, .group)
             if model.canUngroup {
-                add("解散分组  ⇧⌘G", .ungroup)
+                addWithShortcut("解散分组", command: .ungroup, .ungroup)
             }
-            separator()
-            add("置顶", .bringToFront)
-            add("置底", .sendToBack)
         } else {
-            add("粘贴  ⌘V", .paste, enabled: model.canPaste)
-            add("全选  ⌘A", .selectAll)
+            addWithShortcut("粘贴", command: .paste, .paste, enabled: model.canPaste)
+            addWithShortcut("全选", command: .selectAll, .selectAll)
             separator()
-            add("缩放以适应内容  ⌘1", .zoomToFit)
+            addWithShortcut("缩放以适应内容", command: .zoomToFit, .zoomToFit)
         }
 
         return menu.numberOfItems > 0 ? menu : nil
@@ -1583,18 +1582,10 @@ final class CanvasNSView: NSView {
             model.cutSelection()
         case .delete:
             model.deleteSelection()
-        case .copyStyle:
-            model.copyStyle()
-        case .pasteStyle:
-            model.pasteStyle()
         case .group:
             model.groupSelection()
         case .ungroup:
             model.ungroupSelection()
-        case .bringToFront:
-            model.reorderSelection(.bringToFront)
-        case .sendToBack:
-            model.reorderSelection(.sendToBack)
         case .paste:
             model.pasteFromPasteboard(at: lastClickCanvasPoint)
         case .selectAll:
