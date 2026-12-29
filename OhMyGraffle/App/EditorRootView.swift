@@ -152,22 +152,25 @@ struct DocumentScreen: View {
                     Button {
                         model.undo()
                     } label: {
-                        Label("撤销  ⌘Z", systemImage: "arrow.uturn.backward")
+                        Label("撤销", systemImage: "arrow.uturn.backward")
                     }
+                    .keyboardShortcut("z", modifiers: .command)
                     .disabled(!model.canUndo)
                     Button {
                         model.undoStep()
                     } label: {
-                        Label("逐步撤销  ⌘⌥Z", systemImage: "arrow.uturn.backward.circle")
+                        Label("逐步撤销", systemImage: "arrow.uturn.backward.circle")
                     }
+                    .keyboardShortcut("z", modifiers: [.command, .option])
                     .disabled(!model.canUndoStep)
                 }
                 Section {
                     Button {
                         model.redo()
                     } label: {
-                        Label("重做  ⌘⇧Z", systemImage: "arrow.uturn.forward")
+                        Label("重做", systemImage: "arrow.uturn.forward")
                     }
+                    .keyboardShortcut("z", modifiers: [.command, .shift])
                     .disabled(!model.canRedo)
                 }
             } label: {
@@ -176,10 +179,14 @@ struct DocumentScreen: View {
             .accessibilityLabel("撤销与重做")
 
             Menu {
-                Button { model.zoomIn() } label: { Label("放大  ⌘+", systemImage: "plus.magnifyingglass") }
-                Button { model.zoomOut() } label: { Label("缩小  ⌘-", systemImage: "minus.magnifyingglass") }
-                Button { model.zoomActualSize() } label: { Label("实际大小（100%）  ⌘0", systemImage: "1.magnifyingglass") }
-                Button { model.zoomToFit() } label: { Label("适应内容  ⌘1", systemImage: "arrow.up.left.and.arrow.down.right") }
+                Button { model.zoomIn() } label: { Label("放大", systemImage: "plus.magnifyingglass") }
+                    .keyboardShortcut("+", modifiers: .command)
+                Button { model.zoomOut() } label: { Label("缩小", systemImage: "minus.magnifyingglass") }
+                    .keyboardShortcut("-", modifiers: .command)
+                Button { model.zoomActualSize() } label: { Label("实际大小（100%）", systemImage: "1.magnifyingglass") }
+                    .keyboardShortcut("0", modifiers: .command)
+                Button { model.zoomToFit() } label: { Label("适应内容", systemImage: "arrow.up.left.and.arrow.down.right") }
+                    .keyboardShortcut("1", modifiers: .command)
             } label: {
                 Image(systemName: "plus.magnifyingglass")
             }
