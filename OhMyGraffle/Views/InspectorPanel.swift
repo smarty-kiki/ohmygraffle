@@ -115,20 +115,29 @@ struct InspectorPanel: View {
     }
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 12) {
-                headerArea
+        // 顶部标题 / type tabs 固定不动，不随内容滚动；滚动只发生在 tab 以下的区域。
+        VStack(alignment: .leading, spacing: 0) {
+            headerArea
+                .padding(.horizontal, 14)
+                .padding(.top, 12)
+                .padding(.bottom, 10)
 
-                if model.selection.isEmpty {
-                    emptyState
-                } else {
-                    nextStepCaption
-                    actionContent
-                    Divider()
-                    PaletteSection(model: model)
+            Divider()
+                .opacity(0.6)
+
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12) {
+                    if model.selection.isEmpty {
+                        emptyState
+                    } else {
+                        nextStepCaption
+                        actionContent
+                        Divider()
+                        PaletteSection(model: model)
+                    }
                 }
+                .padding(14)
             }
-            .padding(14)
         }
         .onChange(of: model.selection) { _, _ in
             resetTypeSelection()
