@@ -83,6 +83,7 @@ final class CanvasNSView: NSView {
         case paste, selectAll, zoomToFit
     }
 
+    private let readout = CoordinateReadoutView(frame: .zero)
     private var drag: DragMode = .none
     /// 按住式（spring-loaded）模式快捷键：按住临时切换模式，松开回到默认的选择模式。
     private var momentaryTool: ShortcutCommand?
@@ -90,7 +91,6 @@ final class CanvasNSView: NSView {
     private var duplicateKeyHeld = false
     private var duplicatedOnMouseDown = false
     private var addToSelection = false
-    private var pointerCanvas: CGPoint?
     private var mouseDownPoint: CGPoint?
     private var didDrag = false
     private var trackingArea: NSTrackingArea?
@@ -113,6 +113,7 @@ final class CanvasNSView: NSView {
     private func commonInit() {
         wantsLayer = true
         layer?.backgroundColor = NSColor.white.cgColor
+        addSubview(readout)
     }
 
     override var isFlipped: Bool { true }
@@ -145,6 +146,7 @@ final class CanvasNSView: NSView {
 
     override func layout() {
         super.layout()
+        readout.frame = CGRect(x: 24, y: bounds.height - 30, width: 170, height: 22)
         if let model, bounds.size.width > 0, bounds.size.height > 0, model.viewSize != bounds.size {
             model.updateViewSize(bounds.size)
         }
@@ -162,8 +164,6 @@ final class CanvasNSView: NSView {
             if window != nil {
                 window?.makeFirstResponder(self)
             }
-        } else if !editing && !wasEditing && window != nil, window?.firstResponder !== self {
-            window?.makeFirstResponder(self)
         }
     }
 
@@ -230,6 +230,10 @@ final class CanvasNSView: NSView {
         return CGRect(x: origin.x, y: origin.y, width: r.width * zoom, height: r.height * zoom)
     }
 
+    private func updateReadout(_ canvasPoint: CGPoint) {
+        readout.text = String(format: "x: %.0f   y: %.0f", canvasPoint.x, canvasPoint.y)
+    }
+
     private func fillRoundedRect(_ ctx: CGContext, _ rect: CGRect, radius: CGFloat, fill: NSColor?, stroke: NSColor?, lineWidth: CGFloat = 1) {
         let path = CGPath(roundedRect: rect, cornerWidth: min(radius, rect.width / 2), cornerHeight: min(radius, rect.height / 2), transform: nil)
         if let fill {
@@ -274,7 +278,6 @@ final class CanvasNSView: NSView {
         drawDragPreview(ctx, model: model, resolved: resolved)
         drawSnapGuides(ctx, model: model)
         drawRulers(ctx, model: model)
-        drawCoordinateReadout(ctx, model: model)
     }
 
     private func drawGrid(_ ctx: CGContext, model: EditorModel) {
@@ -528,20 +531,6 @@ final class CanvasNSView: NSView {
         ctx.strokePath()
     }
 
-    private func drawCoordinateReadout(_ ctx: CGContext, model: EditorModel) {
-        guard let p = pointerCanvas else { return }
-        let text = String(format: "x: %.0f   y: %.0f", p.x, p.y)
-        let attrs: [NSAttributedString.Key: Any] = [
-            .font: NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .regular),
-            .foregroundColor: NSColor.secondaryLabelColor
-        ]
-        let size = (text as NSString).size(withAttributes: attrs)
-        let origin = CGPoint(x: 28, y: bounds.height - size.height - 10)
-        let bg = CGRect(x: origin.x - 6, y: origin.y - 3, width: size.width + 12, height: size.height + 6)
-        fillRoundedRect(ctx, bg, radius: 4, fill: NSColor.windowBackgroundColor.withAlphaComponent(0.85), stroke: nil)
-        (text as NSString).draw(at: origin, withAttributes: attrs)
-    }
-
     // MARK: Hit testing
 
     private func hit(at viewPoint: CGPoint) -> HitResult {
@@ -792,7 +781,7 @@ final class CanvasNSView: NSView {
         didDrag = false
         duplicatedOnMouseDown = false
         addToSelection = event.modifierFlags.contains(.shift)
-        pointerCanvas = toCanvas(vp)
+        updateReadout(toCanvas(vp))
         if duplicateKeyHeld {
             // 按住 D + 点击：在该位置创建形状（复制选中形状样式，并用连接线连到选中的形状）
             _ = model.duplicateClickCreate(at: toCanvas(vp))
@@ -811,7 +800,7 @@ final class CanvasNSView: NSView {
         if let down = mouseDownPoint, !didDrag, hypot(vp.x - down.x, vp.y - down.y) > 3 {
             didDrag = true
         }
-        pointerCanvas = toCanvas(vp)
+        updateReadout(toCanvas(vp))
         if didDrag {
             updateDrag(at: vp, canvasPoint: toCanvas(vp))
         }
@@ -829,11 +818,9 @@ final class CanvasNSView: NSView {
             // 按住 D 点击已触发复制：保持新副本选中，不再把选中切回原对象
             drag = .none
             model.snapGuides = []
-            pointerCanvas = nil
         } else {
             drag = .none
             model.snapGuides = []
-            pointerCanvas = nil
             handleTap(at: vp)
         }
         mouseDownPoint = nil
@@ -843,14 +830,13 @@ final class CanvasNSView: NSView {
     }
 
     override func mouseMoved(with event: NSEvent) {
+        // 只更新左下角坐标读数（独立小视图），不触发整张画布重绘
         let vp = convert(event.locationInWindow, from: nil)
-        pointerCanvas = toCanvas(vp)
-        needsDisplay = true
+        updateReadout(toCanvas(vp))
     }
 
     override func mouseExited(with event: NSEvent) {
-        pointerCanvas = nil
-        needsDisplay = true
+        readout.text = nil
     }
 
     override func scrollWheel(with event: NSEvent) {
@@ -999,7 +985,6 @@ final class CanvasNSView: NSView {
         defer {
             drag = .none
             model.snapGuides = []
-            pointerCanvas = nil
         }
         guard !cancelled else { return }
 
@@ -1478,5 +1463,35 @@ extension CanvasNSView {
     @objc func redo(_ sender: Any?) {
         model?.redo()
         needsDisplay = true
+    }
+}
+
+// MARK: - Coordinate readout (B6 坐标显示，独立小视图避免整画布重绘)
+
+private final class CoordinateReadoutView: NSView {
+    var text: String? {
+        didSet {
+            if text != oldValue { needsDisplay = true }
+        }
+    }
+
+    override var isFlipped: Bool { true }
+    override var isOpaque: Bool { false }
+
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard let text, let ctx = NSGraphicsContext.current?.cgContext else { return }
+        let attrs: [NSAttributedString.Key: Any] = [
+            .font: NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .regular),
+            .foregroundColor: NSColor.secondaryLabelColor
+        ]
+        let size = (text as NSString).size(withAttributes: attrs)
+        let bg = CGRect(x: 0, y: 0, width: size.width + 12, height: size.height + 6)
+        let path = CGPath(roundedRect: bg, cornerWidth: 4, cornerHeight: 4, transform: nil)
+        ctx.setFillColor(NSColor.windowBackgroundColor.withAlphaComponent(0.85).cgColor)
+        ctx.addPath(path)
+        ctx.fillPath()
+        (text as NSString).draw(at: CGPoint(x: 6, y: 3), withAttributes: attrs)
     }
 }

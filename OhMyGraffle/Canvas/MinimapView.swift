@@ -13,7 +13,7 @@ struct MinimapView: View {
         let document = model.document
         let visible = model.visibleCanvasRect
         let resolved = model.resolvedConnectors
-        let content = DocumentRenderer.contentBounds(document: document, resolved: resolved)
+        let content = model.documentContentBounds
         let world = computeWorld(visible: visible, content: content)
 
         Canvas { context, size in

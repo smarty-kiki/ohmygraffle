@@ -112,8 +112,19 @@ final class EditorModel {
     // MARK: Document & history
 
     var document: OmniDocument {
-        didSet { onDocumentChange?(document) }
+        didSet {
+            documentRevision &+= 1
+            onDocumentChange?(document)
+        }
     }
+
+    /// 文档修订号：每次 document 变化自增，用于派生数据缓存失效。
+    private(set) var documentRevision: Int = 0
+
+    @ObservationIgnored private var resolvedCacheRevision: Int = -1
+    @ObservationIgnored private var resolvedCache: [UUID: ResolvedConnector] = [:]
+    @ObservationIgnored private var contentBoundsCacheRevision: Int = -1
+    @ObservationIgnored private var contentBoundsCache: CGRect?
 
     @ObservationIgnored var onDocumentChange: ((OmniDocument) -> Void)?
     @ObservationIgnored let shortcuts: ShortcutSettings
@@ -230,8 +241,22 @@ final class EditorModel {
 
     // MARK: Derived selection info
 
+    /// 连接线解析结果（锚点 + 折线）。按文档修订号缓存，避免每次绘制 / 命中测试都重跑寻路。
     var resolvedConnectors: [UUID: ResolvedConnector] {
-        ConnectionResolver.resolve(document: document)
+        if resolvedCacheRevision != documentRevision {
+            resolvedCache = ConnectionResolver.resolve(document: document)
+            resolvedCacheRevision = documentRevision
+        }
+        return resolvedCache
+    }
+
+    /// 文档内容包围盒（带缓存，随文档修订号失效）。
+    var documentContentBounds: CGRect? {
+        if contentBoundsCacheRevision != documentRevision {
+            contentBoundsCache = DocumentRenderer.contentBounds(document: document, resolved: resolvedConnectors)
+            contentBoundsCacheRevision = documentRevision
+        }
+        return contentBoundsCache
     }
 
     var selectedShapes: [ShapeObject] {
@@ -610,7 +635,7 @@ final class EditorModel {
             didInitViewport = true
             zoom = 1
             pan = CGPoint(x: -size.width / 2, y: -size.height / 2)
-            if let content = DocumentRenderer.contentBounds(document: document), !content.isNull, !content.isEmpty {
+            if let content = documentContentBounds, !content.isNull, !content.isEmpty {
                 zoomToFit()
             }
         }
@@ -649,7 +674,7 @@ final class EditorModel {
         guard viewSize.width > 0, viewSize.height > 0 else { return }
         let bounds: CGRect?
         if selection.isEmpty {
-            bounds = DocumentRenderer.contentBounds(document: document)
+            bounds = documentContentBounds
         } else {
             bounds = DocumentRenderer.bounds(of: selection, document: document)
         }

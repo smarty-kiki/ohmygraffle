@@ -79,6 +79,32 @@ public enum OrthogonalRouter {
             return (expanded.width > 1e-6 && expanded.height > 1e-6) ? expanded : nil
         }
 
+        // 快速路径：先用简单 Z/L 走线尝试；无障碍阻挡时直接返回（绝大多数情况）。
+        if let fast = fastRoute(request: request, startStub: startStub, endStub: endStub, obstacles: expandedObstacles) {
+            return fast
+        }
+
+        // 局部障碍求解：只把起终点附近的障碍放进网格（大幅缩小 A* 网格规模）。
+        // 解出后再用全部障碍校验；若穿过了远处障碍或局部无解，则退回全部障碍求解。
+        if !expandedObstacles.isEmpty {
+            let region = CGRect(bounding: [request.start, startStub, endStub, request.end])?
+                .expanded(by: max(120, pad * 6))
+            let localObstacles = expandedObstacles.filter { region?.intersects($0) ?? true }
+            if localObstacles.count < expandedObstacles.count {
+                if let middle = solveOnGrid(
+                    request: request,
+                    startStub: startStub,
+                    endStub: endStub,
+                    obstacles: localObstacles
+                ) {
+                    let simplified = simplify([request.start] + middle + [request.end])
+                    if isOrthogonal(simplified), !pathHitsAnyObstacle(simplified, expandedObstacles) {
+                        return simplified
+                    }
+                }
+            }
+        }
+
         if let middle = solveOnGrid(
             request: request,
             startStub: startStub,
@@ -640,6 +666,159 @@ public enum OrthogonalRouter {
             result.append(v)
         }
         return result
+    }
+
+    // MARK: Fast path (simple Z/L candidates)
+
+    /// 快速路径：先尝试简单 Z / L 正交走线；若无障碍阻挡则直接返回。
+    /// 绝大多数连接线不需要走网格 A*，可将单条连接线解析从数十毫秒降到微秒级。
+    private static func fastRoute(
+        request: RoutingRequest,
+        startStub: CGPoint,
+        endStub: CGPoint,
+        obstacles: [CGRect]
+    ) -> [CGPoint]? {
+        let s = startStub
+        let e = endStub
+        let pad = max(12, request.padding)
+        var candidates: [[CGPoint]] = []
+
+        func add(_ pts: [CGPoint]) { candidates.append(pts) }
+
+        // 直线 / 单拐
+        add([request.start, s, e, request.end])
+
+        let startVertical = request.startSide.isHorizontalEdge
+        let endVertical = request.endSide.isHorizontalEdge
+
+        if startVertical && endVertical {
+            let ys: [CGFloat] = [
+                (s.y + e.y) / 2,
+                s.y + (e.y - s.y) * 0.25,
+                s.y + (e.y - s.y) * 0.75,
+                min(s.y, e.y) - pad - 4,
+                max(s.y, e.y) + pad + 4
+            ]
+            for y in ys {
+                add([request.start, s, CGPoint(x: s.x, y: y), CGPoint(x: e.x, y: y), e, request.end])
+            }
+            let xLeft = min(s.x, e.x) - pad * 1.5 - 4
+            let xRight = max(s.x, e.x) + pad * 1.5 + 4
+            for x in [xLeft, xRight] {
+                add([request.start, s, CGPoint(x: x, y: s.y), CGPoint(x: x, y: e.y), e, request.end])
+            }
+        } else if !startVertical && !endVertical {
+            let xs: [CGFloat] = [
+                (s.x + e.x) / 2,
+                s.x + (e.x - s.x) * 0.25,
+                s.x + (e.x - s.x) * 0.75,
+                min(s.x, e.x) - pad - 4,
+                max(s.x, e.x) + pad + 4
+            ]
+            for x in xs {
+                add([request.start, s, CGPoint(x: x, y: s.y), CGPoint(x: x, y: e.y), e, request.end])
+            }
+            let yTop = min(s.y, e.y) - pad * 1.5 - 4
+            let yBottom = max(s.y, e.y) + pad * 1.5 + 4
+            for y in [yTop, yBottom] {
+                add([request.start, s, CGPoint(x: s.x, y: y), CGPoint(x: e.x, y: y), e, request.end])
+            }
+        } else if startVertical && !endVertical {
+            // 先横向再竖向的 L，以及先竖向再横向的 L
+            add([request.start, s, CGPoint(x: e.x, y: s.y), e, request.end])
+            add([request.start, s, CGPoint(x: s.x, y: e.y), e, request.end])
+            let midY = (s.y + e.y) / 2
+            add([request.start, s, CGPoint(x: s.x, y: midY), CGPoint(x: e.x, y: midY), CGPoint(x: e.x, y: e.y), e, request.end])
+        } else {
+            // 先竖向再横向的 L，以及先横向再竖向的 L
+            add([request.start, s, CGPoint(x: s.x, y: e.y), e, request.end])
+            add([request.start, s, CGPoint(x: e.x, y: s.y), e, request.end])
+            let midX = (s.x + e.x) / 2
+            add([request.start, s, CGPoint(x: midX, y: s.y), CGPoint(x: midX, y: e.y), CGPoint(x: e.x, y: e.y), e, request.end])
+        }
+
+        var best: [CGPoint]? = nil
+        var bestBends = Int.max
+        var bestLength = CGFloat.greatestFiniteMagnitude
+        for candidate in candidates {
+            let pts = simplify(candidate)
+            guard isValidFastCandidate(pts, request: request, obstacles: obstacles) else { continue }
+            let bends = max(0, pts.count - 2)
+            let length = PolylineMath.length(pts)
+            if bends < bestBends || (bends == bestBends && length < bestLength) {
+                best = pts
+                bestBends = bends
+                bestLength = length
+            }
+        }
+        return best
+    }
+
+    private static func isValidFastCandidate(_ points: [CGPoint], request: RoutingRequest, obstacles: [CGRect]) -> Bool {
+        guard points.count >= 2, isOrthogonal(points) else { return false }
+        guard let first = points.first, let last = points.last,
+              first.distance(to: request.start) <= 0.5, last.distance(to: request.end) <= 0.5 else { return false }
+
+        let nS = request.startSide.outwardVector
+        let nE = request.endSide.outwardVector
+        let stub = max(0, request.stubLength)
+
+        // 首段沿起点边的外法线离开，长度不短于 stub
+        let p1 = points[1]
+        let v1x = p1.x - request.start.x, v1y = p1.y - request.start.y
+        let along1 = v1x * nS.dx + v1y * nS.dy
+        let perp1 = abs(v1x * nS.dy - v1y * nS.dx)
+        guard along1 >= stub - 0.5, along1 > 0, perp1 <= 0.5 else { return false }
+
+        // 末段沿终点边 -外法线 进入
+        let q1 = points[points.count - 2]
+        let v2x = request.end.x - q1.x, v2y = request.end.y - q1.y
+        let along2 = v2x * nE.dx + v2y * nE.dy
+        let perp2 = abs(v2x * nE.dy - v2y * nE.dx)
+        guard along2 <= -(stub - 0.5), along2 < 0, perp2 <= 0.5 else { return false }
+
+        // 端口处不允许 180° 折返
+        if points.count >= 3 {
+            let a = points[0], b = points[1], c = points[2]
+            let d1x = b.x - a.x, d1y = b.y - a.y
+            let d2x = c.x - b.x, d2y = c.y - b.y
+            if d1x * d2x + d1y * d2y < -1e-6 { return false }
+            let e0 = points[points.count - 3], e1 = points[points.count - 2], e2 = points[points.count - 1]
+            let f1x = e1.x - e0.x, f1y = e1.y - e0.y
+            let f2x = e2.x - e1.x, f2y = e2.y - e1.y
+            if f1x * f2x + f1y * f2y < -1e-6 { return false }
+        }
+
+        for i in 1..<points.count {
+            if fastSegmentHitsObstacleInterior(points[i - 1], points[i], obstacles) { return false }
+        }
+        return true
+    }
+
+    private static func pathHitsAnyObstacle(_ points: [CGPoint], _ obstacles: [CGRect]) -> Bool {
+        guard points.count > 1 else { return false }
+        for i in 1..<points.count {
+            if fastSegmentHitsObstacleInterior(points[i - 1], points[i], obstacles) { return true }
+        }
+        return false
+    }
+
+    private static func fastSegmentHitsObstacleInterior(_ a: CGPoint, _ b: CGPoint, _ obstacles: [CGRect]) -> Bool {
+        let eps: CGFloat = 1e-6
+        let minX = min(a.x, b.x), maxX = max(a.x, b.x)
+        let minY = min(a.y, b.y), maxY = max(a.y, b.y)
+        let vertical = abs(a.x - b.x) <= 0.5
+        let horizontal = abs(a.y - b.y) <= 0.5
+        for r in obstacles {
+            if vertical {
+                if a.x > r.minX + eps, a.x < r.maxX - eps, maxY > r.minY + eps, minY < r.maxY - eps { return true }
+            } else if horizontal {
+                if a.y > r.minY + eps, a.y < r.maxY - eps, maxX > r.minX + eps, minX < r.maxX - eps { return true }
+            } else {
+                if maxX > r.minX + eps, minX < r.maxX - eps, maxY > r.minY + eps, minY < r.maxY - eps { return true }
+            }
+        }
+        return false
     }
 
     private static func solveOnGrid(
