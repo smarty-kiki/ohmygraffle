@@ -447,6 +447,7 @@ struct TextEditOverlay: View {
 
 struct ToolModeBar: View {
     @Bindable var model: EditorModel
+    @State private var showShapeMenu = false
 
     var body: some View {
         HStack(spacing: 2) {
@@ -473,37 +474,65 @@ struct ToolModeBar: View {
     }
 
     /// 形状模式按钮与形状种类选择合二为一：
-    /// 未处于形状模式时点击进入形状模式；已处于形状模式时再次点击弹出形状种类菜单。
-    @ViewBuilder
+    /// 未处于形状模式时点击进入形状模式；已处于形状模式时再次点击弹出形状种类列表。
+    /// 选中态使用与其它模式按钮完全一致的蓝色高亮（Button + plain 样式，避免 Menu 样式吞掉高亮）。
     private var shapeModeButton: some View {
-        if model.tool == .shape {
-            Menu {
-                ForEach(ShapeToolKind.allCases) { kind in
-                    Button {
-                        model.shapeToolKind = kind
-                        model.tool = .shape
-                    } label: {
-                        Label(kind.title, systemImage: kind.symbol)
-                    }
-                }
-            } label: {
-                modeLabel(title: "形状", symbol: model.shapeToolKind.symbol, active: true, showsChevron: true)
-            }
-            .menuStyle(.borderlessButton)
-            .menuIndicator(.hidden)
-            .fixedSize()
-            .help("形状模式：当前「\(model.shapeToolKind.title)」；再次点击切换形状种类（也可按 ↑ ↓ 切换）")
-            .accessibilityLabel("形状")
-        } else {
-            Button {
+        Button {
+            if model.tool == .shape {
+                showShapeMenu.toggle()
+            } else {
                 model.tool = .shape
-            } label: {
-                modeLabel(title: "形状", symbol: "square.on.square", active: false)
             }
-            .buttonStyle(.plain)
-            .help("形状模式")
-            .accessibilityLabel("形状")
+        } label: {
+            modeLabel(
+                title: "形状",
+                symbol: model.tool == .shape ? model.shapeToolKind.symbol : "square.on.square",
+                active: model.tool == .shape,
+                showsChevron: model.tool == .shape
+            )
         }
+        .buttonStyle(.plain)
+        .help(model.tool == .shape
+              ? "形状模式：当前「\(model.shapeToolKind.title)」；再次点击选择形状种类（也可按 ↑ ↓ 切换）"
+              : "形状模式")
+        .accessibilityLabel("形状")
+        .popover(isPresented: $showShapeMenu, arrowEdge: .bottom) {
+            shapeKindMenu
+        }
+    }
+
+    private var shapeKindMenu: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            ForEach(ShapeToolKind.allCases) { kind in
+                Button {
+                    model.shapeToolKind = kind
+                    model.tool = .shape
+                    showShapeMenu = false
+                } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: kind.symbol)
+                            .frame(width: 18)
+                        Text(kind.title)
+                        Spacer(minLength: 16)
+                        if kind == model.shapeToolKind {
+                            Image(systemName: "checkmark")
+                                .font(.caption.bold())
+                                .foregroundStyle(Color.accentColor)
+                        }
+                    }
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 5)
+                    .frame(width: 170, alignment: .leading)
+                    .contentShape(Rectangle())
+                    .background(
+                        kind == model.shapeToolKind ? Color.accentColor.opacity(0.12) : Color.clear,
+                        in: RoundedRectangle(cornerRadius: 5)
+                    )
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(8)
     }
 
     private func modeLabel(title: String, symbol: String, active: Bool, showsChevron: Bool = false) -> some View {
