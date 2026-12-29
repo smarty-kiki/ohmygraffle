@@ -362,9 +362,9 @@ public enum LayoutEngine {
         }
     }
 
-    // MARK: - H3 网格对齐（按文字决定单个形状宽高 + 均匀铺满所选区域）
+    // MARK: - H3 网格布局（按文字决定单个形状宽高 + 均匀铺满所选区域）
 
-    /// 网格对齐：
+    /// 网格布局：
     /// 1. 结合所选元素最左上 / 最右下的坐标得到整体区域（保持不动）；
     /// 2. 按文字显示为每个形状计算合适宽高：
     ///    - 文字不超过 6 个字：单行显示，拉宽到文字不换行；
@@ -460,7 +460,7 @@ public enum LayoutEngine {
         }
     }
 
-    /// 根据文字内容为形状计算网格对齐使用的尺寸；不适用时返回 nil（保持原尺寸）。
+    /// 根据文字内容为形状计算网格布局使用的尺寸；不适用时返回 nil（保持原尺寸）。
     public static func gridAlignedSize(for shape: ShapeObject) -> CGSize? {
         switch shape.kind {
         case .image, .swimlane:
@@ -524,7 +524,7 @@ public enum LayoutEngine {
         return CGSize(width: max(minimumWidth, ceil(width)), height: finalHeight)
     }
 
-    /// 网格对齐时的阅读顺序：按当前 Y 坐标聚类成行，行内按 X 排序。
+    /// 网格布局时的阅读顺序：按当前 Y 坐标聚类成行，行内按 X 排序。
     private static func gridReadingOrder(_ shapes: [ShapeObject]) -> [ShapeObject] {
         let indexed = shapes.enumerated().map { (index: $0.offset, shape: $0.element) }
         let avgHeight = shapes.reduce(CGFloat(0)) { $0 + $1.frame.standardized.height } / CGFloat(max(shapes.count, 1))

@@ -871,7 +871,7 @@ final class EditorModel {
         }
     }
 
-    /// H3 网格对齐：按文字调整单个形状宽高，并把所选区域平均铺满为整齐网格。
+    /// H3 网格布局：按文字调整单个形状宽高，并把所选区域平均铺满为整齐网格。
     func gridAlignSelection() {
         let shapes = selectedShapeIDSet()
         guard shapes.count >= 2 else { return }

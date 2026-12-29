@@ -611,7 +611,7 @@ final class LayoutTests: XCTestCase {
         XCTAssertEqual(doc.connector(withID: second)?.routing, .orthogonalManual(waypoints: [CGPoint(x: 30, y: 30)]))
     }
 
-    // MARK: - H3 网格对齐
+    // MARK: - H3 网格布局
 
     func testGridAlignSizesByTextAndFillsRegionAsGrid() {
         let style = TextStyle()
