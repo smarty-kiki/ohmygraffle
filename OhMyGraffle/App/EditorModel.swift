@@ -124,7 +124,10 @@ struct ShapeStylePreset: Identifiable {
 @Observable
 final class EditorModel {
     static let clipboardType = "com.ohmygraffle.clipboard"
+    /// 方向键普通步长（像素 / 画布点）。
     static let nudgeStep: CGFloat = 10
+    /// Shift + 方向键的精细步长：一次 1 像素。
+    static let fineNudgeStep: CGFloat = 1
 
     // MARK: Document & history
 

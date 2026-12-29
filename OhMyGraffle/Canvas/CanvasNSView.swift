@@ -1269,6 +1269,29 @@ final class CanvasNSView: NSView {
             needsDisplay = true
             return
         }
+        // Shift + 方向键：每次移动 1 像素（不按 Shift 时仍为大步长）。
+        if key.modifiers == [.shift] {
+            switch key.input {
+            case "up":
+                model.nudgeSelection(dx: 0, dy: -EditorModel.fineNudgeStep)
+                needsDisplay = true
+                return
+            case "down":
+                model.nudgeSelection(dx: 0, dy: EditorModel.fineNudgeStep)
+                needsDisplay = true
+                return
+            case "left":
+                model.nudgeSelection(dx: -EditorModel.fineNudgeStep, dy: 0)
+                needsDisplay = true
+                return
+            case "right":
+                model.nudgeSelection(dx: EditorModel.fineNudgeStep, dy: 0)
+                needsDisplay = true
+                return
+            default:
+                break
+            }
+        }
         if key.modifiers.isEmpty {
             switch key.input {
             case "up":
