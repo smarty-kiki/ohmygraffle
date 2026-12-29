@@ -205,9 +205,6 @@ final class CanvasNSView: NSView {
         if duplicateKeyHeld {
             duplicateKeyHeld = false
             model?.tool = .select
-            if let message = model?.statusMessage, message.hasPrefix("按住 D") {
-                model?.statusMessage = nil
-            }
         }
         duplicatedOnMouseDown = false
     }
@@ -1240,12 +1237,12 @@ final class CanvasNSView: NSView {
                 needsDisplay = true
                 return
             }
-            // D 模式：按住 D 时点击画布 = 在该位置创建形状（并连线），松开回到选择模式。
+            // D 模式就是「形状」模式的一种：按住 D 时顶部「形状」高亮，
+            // 点击画布在该位置创建形状（复制选中形状样式并连线），松开回到选择模式。
             if key.modifiers.isEmpty, command == .duplicate {
                 if !event.isARepeat {
                     duplicateKeyHeld = true
-                    model.tool = .select
-                    model.statusMessage = "按住 D：点击画布创建形状并连线（松开回到选择模式）"
+                    model.tool = .shape
                 }
                 needsDisplay = true
                 return
@@ -1270,9 +1267,6 @@ final class CanvasNSView: NSView {
             if duplicateKeyHeld {
                 duplicateKeyHeld = false
                 model.tool = .select
-                if let message = model.statusMessage, message.hasPrefix("按住 D") {
-                    model.statusMessage = nil
-                }
             }
             return
         }
