@@ -491,18 +491,98 @@ final class EditorModel {
         deleteSelection()
     }
 
-    func paste() {
-        guard let data = NSPasteboard.general.data(forType: NSPasteboard.PasteboardType(Self.clipboardType)) else { return }
-        var newIDs: Set<UUID> = []
-        perform("paste") { doc in newIDs = DocumentEditing.paste(payload: data, into: &doc) }
-        if !newIDs.isEmpty {
-            selection = newIDs
-            groupStack = []
+    /// 粘贴（⌘V / 右键菜单）：
+    /// 1. 应用内复制的图形 → 粘贴为新图形（保持原有偏移规则）；
+    /// 2. 剪贴板里的图片（截图 / 图片文件）→ 作为图片形状插入到 `point`；
+    /// 3. 剪贴板里的文字 → 作为文字块插入到 `point`。
+    /// `point` 为画布坐标（通常为最后一次鼠标点击位置）；为 nil 时取当前视口中心。
+    @discardableResult
+    func pasteFromPasteboard(at point: CGPoint? = nil) -> Bool {
+        let pasteboard = NSPasteboard.general
+        let internalType = NSPasteboard.PasteboardType(Self.clipboardType)
+
+        // 1. 应用内复制的图形
+        if let data = pasteboard.data(forType: internalType) {
+            var newIDs: Set<UUID> = []
+            perform("paste") { doc in newIDs = DocumentEditing.paste(payload: data, into: &doc) }
+            if !newIDs.isEmpty {
+                selection = newIDs
+                groupStack = []
+                return true
+            }
         }
+
+        let target = point ?? CGPoint(x: visibleCanvasRect.midX, y: visibleCanvasRect.midY)
+
+        // 2. 图片（截图 / 复制图片文件）→ 图片形状
+        if let image = imageFromPasteboard(pasteboard), let data = pngData(from: image) {
+            let maxSide: CGFloat = 320
+            let rawW = max(image.size.width, 1)
+            let rawH = max(image.size.height, 1)
+            let scale = min(1, maxSide / max(rawW, rawH))
+            let size = CGSize(width: max(40, rawW * scale), height: max(24, rawH * scale))
+            let rect = CGRect(x: target.x - size.width / 2, y: target.y - size.height / 2, width: size.width, height: size.height)
+            return addImage(data: data, frame: rect) != nil
+        }
+
+        // 3. 文字 → 文字块
+        if let raw = pasteboard.string(forType: .string)?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty {
+            let style = TextStyle.defaultTextBlock
+            let measured = DocumentRenderer.textSize(for: raw, style: style, maxWidth: 320)
+            let width = max(80, min(340, measured.width + 16))
+            let height = max(26, measured.height + 8)
+            let rect = CGRect(x: target.x - width / 2, y: target.y - height / 2, width: width, height: height)
+            var created: UUID?
+            perform("paste-text") { doc in
+                let shape = DocumentEditing.addShape(kind: .textBlock, frame: rect, in: &doc)
+                doc.updateShape(id: shape.id) { s in
+                    s.text = raw
+                    s.textStyle = style
+                }
+                created = shape.id
+            }
+            if let created {
+                selection = [created]
+                selectedWaypoint = nil
+                groupStack = []
+                return true
+            }
+        }
+        return false
+    }
+
+    func paste() {
+        pasteFromPasteboard(at: nil)
     }
 
     var canPaste: Bool {
-        NSPasteboard.general.data(forType: NSPasteboard.PasteboardType(Self.clipboardType)) != nil
+        let pasteboard = NSPasteboard.general
+        if pasteboard.data(forType: NSPasteboard.PasteboardType(Self.clipboardType)) != nil { return true }
+        if imageFromPasteboard(pasteboard) != nil { return true }
+        if let string = pasteboard.string(forType: .string), !string.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return true }
+        return false
+    }
+
+    private func imageFromPasteboard(_ pasteboard: NSPasteboard) -> NSImage? {
+        if let image = NSImage(pasteboard: pasteboard), image.size.width > 0, image.size.height > 0 {
+            return image
+        }
+        // 从 Finder 复制的图片文件
+        if let urls = pasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] {
+            for url in urls {
+                if let image = NSImage(contentsOf: url), image.size.width > 0, image.size.height > 0 {
+                    return image
+                }
+            }
+        }
+        return nil
+    }
+
+    private func pngData(from image: NSImage) -> Data? {
+        if let tiff = image.tiffRepresentation, let rep = NSBitmapImageRep(data: tiff), let data = rep.representation(using: .png, properties: [:]) {
+            return data
+        }
+        return nil
     }
 
     // MARK: Creation

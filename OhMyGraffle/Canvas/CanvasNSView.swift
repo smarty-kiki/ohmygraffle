@@ -93,6 +93,8 @@ final class CanvasNSView: NSView {
     /// Shift 点击加选已在 mouseDown 处理：mouseUp 时不再重复切换。
     private var selectionToggledOnMouseDown = false
     private var doubleClickHandled = false
+    /// 最后一次鼠标点击的画布坐标（粘贴图片/文字时的落点）。
+    private var lastClickCanvasPoint: CGPoint?
     private var addToSelection = false
     private var mouseDownPoint: CGPoint?
     private var didDrag = false
@@ -779,6 +781,7 @@ final class CanvasNSView: NSView {
         guard let model else { return }
         window?.makeFirstResponder(self)
         let vp = convert(event.locationInWindow, from: nil)
+        lastClickCanvasPoint = toCanvas(vp)
         if event.clickCount == 2 {
             drag = .none
             model.snapGuides = []
@@ -1337,7 +1340,7 @@ final class CanvasNSView: NSView {
         case .delete: model.deleteSelection()
         case .copy: model.copySelection()
         case .cut: model.cutSelection()
-        case .paste: model.paste()
+        case .paste: model.pasteFromPasteboard(at: lastClickCanvasPoint)
         case .selectAll: model.selectAll()
         case .group: model.groupSelection()
         case .ungroup: model.ungroupSelection()
@@ -1460,7 +1463,7 @@ final class CanvasNSView: NSView {
         case .sendToBack:
             model.reorderSelection(.sendToBack)
         case .paste:
-            model.paste()
+            model.pasteFromPasteboard(at: lastClickCanvasPoint)
         case .selectAll:
             model.selectAll()
         case .zoomToFit:
@@ -1484,7 +1487,7 @@ extension CanvasNSView {
     }
 
     @objc func paste(_ sender: Any?) {
-        model?.paste()
+        model?.pasteFromPasteboard(at: lastClickCanvasPoint)
         needsDisplay = true
     }
 

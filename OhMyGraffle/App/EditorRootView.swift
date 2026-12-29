@@ -187,29 +187,13 @@ struct DocumentScreen: View {
         }
 
         ToolbarItemGroup(placement: .primaryAction) {
-            Menu {
-                Section("插入图片 / 图标") {
-                    Button {
-                        showImageImporter = true
-                    } label: {
-                        Label("图片…", systemImage: "photo")
-                    }
-                    Menu {
-                        ForEach(Self.iconNames, id: \.self) { name in
-                            Button {
-                                insertIcon(name)
-                            } label: {
-                                Label(iconDisplayName(name), systemImage: name)
-                            }
-                        }
-                    } label: {
-                        Label("图标", systemImage: "star")
-                    }
-                }
+            Button {
+                showImageImporter = true
             } label: {
                 Image(systemName: "plus")
             }
-            .accessibilityLabel("插入")
+            .help("插入图片")
+            .accessibilityLabel("插入图片")
 
             Button {
                 withAnimation(.easeInOut(duration: 0.18)) {
