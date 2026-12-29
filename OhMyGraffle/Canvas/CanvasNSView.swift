@@ -84,9 +84,9 @@ final class CanvasNSView: NSView {
     }
 
     private var drag: DragMode = .none
-    /// 按住式（spring-loaded）工具快捷键：按住工具键临时切换，松开还原。
-    private var momentaryTool: (command: ShortcutCommand, savedTool: ToolMode)?
-    /// 按住 D：点鼠标才复制（松开 D 退出）。
+    /// 按住式（spring-loaded）模式快捷键：按住临时切换模式，松开回到默认的选择模式。
+    private var momentaryTool: ShortcutCommand?
+    /// 按住 D（D 模式）：点击画布在该位置创建形状并连线，松开回到选择模式。
     private var duplicateKeyHeld = false
     private var duplicatedOnMouseDown = false
     private var addToSelection = false
@@ -198,12 +198,13 @@ final class CanvasNSView: NSView {
 
     /// 松开 / 失焦 / 开始编辑时，还原按住式快捷键的临时状态。
     private func resetMomentaryState() {
-        if let momentary = momentaryTool {
-            model?.tool = momentary.savedTool
+        if momentaryTool != nil {
             momentaryTool = nil
+            model?.tool = .select
         }
         if duplicateKeyHeld {
             duplicateKeyHeld = false
+            model?.tool = .select
             if let message = model?.statusMessage, message.hasPrefix("按住 D") {
                 model?.statusMessage = nil
             }
@@ -792,6 +793,14 @@ final class CanvasNSView: NSView {
         duplicatedOnMouseDown = false
         addToSelection = event.modifierFlags.contains(.shift)
         pointerCanvas = toCanvas(vp)
+        if duplicateKeyHeld {
+            // 按住 D + 点击：在该位置创建形状（复制选中形状样式，并用连接线连到选中的形状）
+            _ = model.duplicateClickCreate(at: toCanvas(vp))
+            duplicatedOnMouseDown = true
+            drag = .none
+            needsDisplay = true
+            return
+        }
         beginDrag(at: vp)
         needsDisplay = true
     }
@@ -892,39 +901,18 @@ final class CanvasNSView: NSView {
                 if model.eyedropperActive {
                     if model.eyedropperPick(shapeID: id) { drag = .none; return }
                 }
-                if duplicateKeyHeld {
-                    // 按住 D + 点击：复制该对象（或当前多选），新副本成为选区，可继续拖动
-                    if !model.selection.contains(id) { model.select(id) }
-                    model.duplicateSelection()
-                    model.selectedWaypoint = nil
-                    duplicatedOnMouseDown = true
-                    if let message = model.statusMessage, message.hasPrefix("按住 D") {
-                        model.statusMessage = nil
-                    }
-                } else {
-                    if addToSelection {
-                        model.select(id, toggle: true)
-                        drag = .none
-                        return
-                    }
-                    if !model.selection.contains(id) { model.select(id) }
-                    model.selectedWaypoint = nil
+                if addToSelection {
+                    model.select(id, toggle: true)
+                    drag = .none
+                    return
                 }
+                if !model.selection.contains(id) { model.select(id) }
+                model.selectedWaypoint = nil
                 let ids = DocumentEditing.topLevelSelection(model.selection, in: model.document)
                 guard let bbox = DocumentEditing.boundingBox(of: ids, in: model.document, resolved: model.resolvedConnectors) else { return }
                 let key = "drag-" + ids.map(\.uuidString).sorted().joined(separator: ",")
                 drag = .moveSelection(ids: ids, startCanvas: cp, bbox: bbox, lastDelta: .zero, mergeKey: key)
             case .connector(let id):
-                if duplicateKeyHeld {
-                    if !model.selection.contains(id) { model.select(id) }
-                    model.duplicateSelection()
-                    duplicatedOnMouseDown = true
-                    if let message = model.statusMessage, message.hasPrefix("按住 D") {
-                        model.statusMessage = nil
-                    }
-                    drag = .none
-                    return
-                }
                 if addToSelection {
                     model.select(id, toggle: true)
                 } else if !model.selection.contains(id) {
@@ -1255,23 +1243,24 @@ final class CanvasNSView: NSView {
             }
         }
         if let command = model.shortcuts.command(for: key) {
-            // 按住式交互（OmniGraffle 风格）：
-            // 工具键（S/L/T/H/V）：按住临时切到该工具，松开还原原工具；
-            // D：按住时进入「复制」待命，点鼠标才真正复制，松开还原。
+            // 按住式模式切换（OmniGraffle 风格）：松开任何模式键都回到默认的「选择模式」。
+            // S 形状模式 / C 连接线模式 / T 文本模式 / 空格 抓手(平移画布) / V 选择模式。
             if key.modifiers.isEmpty, isToolCommand(command) {
                 if !event.isARepeat {
                     if momentaryTool == nil {
-                        momentaryTool = (command: command, savedTool: model.tool)
+                        momentaryTool = command
                     }
                     model.tool = toolMode(for: command)
                 }
                 needsDisplay = true
                 return
             }
+            // D 模式：按住 D 时点击画布 = 在该位置创建形状（并连线），松开回到选择模式。
             if key.modifiers.isEmpty, command == .duplicate {
                 if !event.isARepeat {
                     duplicateKeyHeld = true
-                    model.statusMessage = "按住 D：点击对象复制（松开恢复）"
+                    model.tool = .select
+                    model.statusMessage = "按住 D：点击画布创建形状并连线（松开回到选择模式）"
                 }
                 needsDisplay = true
                 return
@@ -1286,8 +1275,8 @@ final class CanvasNSView: NSView {
         guard let model else { super.keyUp(with: event); return }
         if model.textEditTarget != nil { super.keyUp(with: event); return }
         let key = ShortcutKey.from(event: event)
-        if let momentary = momentaryTool, model.shortcuts.key(for: momentary.command) == key {
-            model.tool = momentary.savedTool
+        if let momentary = momentaryTool, model.shortcuts.key(for: momentary) == key {
+            model.tool = .select
             momentaryTool = nil
             needsDisplay = true
             return
@@ -1295,6 +1284,7 @@ final class CanvasNSView: NSView {
         if key.modifiers.isEmpty, let command = model.shortcuts.command(for: key), command == .duplicate {
             if duplicateKeyHeld {
                 duplicateKeyHeld = false
+                model.tool = .select
                 if let message = model.statusMessage, message.hasPrefix("按住 D") {
                     model.statusMessage = nil
                 }

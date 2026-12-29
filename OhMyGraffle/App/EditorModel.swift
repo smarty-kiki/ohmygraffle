@@ -326,6 +326,60 @@ final class EditorModel {
         return newIDs
     }
 
+    /// 按住 D 时点击画布（OmniGraffle 的 D 模式）：在点击位置 `point` 创建一个形状。
+    /// - 若当前选中了形状：复制第一个选中形状的**样式与尺寸**放到该位置；并把所有选中的形状用连接线连到新形状。
+    /// - 若没有选中形状：创建默认矩形。
+    /// 新形状成为选中项（连续按住 D 继续点击可链式创建）。
+    @discardableResult
+    func duplicateClickCreate(at point: CGPoint) -> UUID? {
+        let expanded: Set<UUID> = Set(selection.flatMap { id -> [UUID] in
+            if document.shape(withID: id) != nil { return [id] }
+            if document.group(withID: id) != nil { return descendantShapeIDs(of: id) }
+            return []
+        })
+        let orderedSelected = document.allShapes().map(\.id).filter { expanded.contains($0) }
+        let source = orderedSelected.first.flatMap { document.shape(withID: $0) }
+        let newID = UUID()
+        let size = source?.frame.size ?? CGSize(width: 140, height: 64)
+        let frame = CGRect(x: point.x - size.width / 2, y: point.y - size.height / 2, width: size.width, height: size.height)
+
+        var created = false
+        perform("duplicate-click") { doc in
+            let shape: ShapeObject
+            if let source {
+                shape = ShapeObject(
+                    id: newID,
+                    kind: source.kind,
+                    frame: frame,
+                    text: "",
+                    textStyle: source.textStyle,
+                    fill: source.fill,
+                    stroke: source.stroke,
+                    shadow: source.shadow,
+                    opacity: source.opacity,
+                    cornerRadius: source.cornerRadius,
+                    imageData: source.imageData,
+                    swimlaneHeaderSize: source.swimlaneHeaderSize,
+                    swimlaneHeaderFill: source.swimlaneHeaderFill
+                )
+            } else {
+                var defaultShape = ShapeObject.makeDefault(kind: .rectangle, frame: frame)
+                defaultShape.id = newID
+                shape = defaultShape
+            }
+            _ = DocumentEditing.addShape(shape, to: &doc)
+            for sid in orderedSelected where sid != newID {
+                _ = DocumentEditing.addConnector(from: sid, to: newID, in: &doc, routing: .orthogonalAuto)
+            }
+            created = true
+        }
+        guard created else { return nil }
+        selection = [newID]
+        selectedWaypoint = nil
+        groupStack = []
+        return newID
+    }
+
     func copySelection() {
         guard let payload = DocumentEditing.copyPayload(of: selection, in: document) else { return }
         let pasteboard = NSPasteboard.general

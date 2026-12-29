@@ -122,9 +122,9 @@ enum ShortcutCommand: String, CaseIterable, Codable {
         switch self {
         case .toolSelect: return ShortcutKey("v")
         case .toolShape: return ShortcutKey("s")
-        case .toolConnector: return ShortcutKey("l")
+        case .toolConnector: return ShortcutKey("c")
         case .toolText: return ShortcutKey("t")
-        case .toolHand: return ShortcutKey("h")
+        case .toolHand: return ShortcutKey("space")
         case .duplicate: return ShortcutKey("d")
         case .undo: return ShortcutKey("z", [.command])
         case .undoStep: return ShortcutKey("z", [.command, .option])
