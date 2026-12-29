@@ -42,5 +42,8 @@ struct OhMyGraffleApp: App {
         DocumentGroup(newDocument: OmnidraftDocument()) { file in
             EditorRootView(document: file.$document)
         }
+        .commands {
+            OhMyGraffleCommands()
+        }
     }
 }

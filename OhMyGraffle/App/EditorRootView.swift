@@ -56,6 +56,10 @@ struct DocumentScreen: View {
         .onChange(of: model.statusMessage) { _, newValue in
             scheduleStatusClear(newValue)
         }
+        .focusedSceneValue(\.documentActions, DocumentActions(
+            showShortcuts: { activeSheet = .shortcuts },
+            showExport: { activeSheet = .export }
+        ))
     }
 
     private var mainContent: some View {
@@ -199,21 +203,17 @@ struct DocumentScreen: View {
             } label: {
                 Image(systemName: "sidebar.right")
             }
+            .help("浮层")
             .accessibilityLabel("属性面板")
 
-            Menu {
-                Section {
-                    Button { activeSheet = .layers } label: { Label("图层", systemImage: "square.3.layers.3d") }
-                    Button { activeSheet = .search } label: { Label("搜索", systemImage: "magnifyingglass") }
-                    Button { activeSheet = .export } label: { Label("导出 PNG…", systemImage: "photo.on.rectangle.angled") }
-                }
-                Section {
-                    Button { activeSheet = .shortcuts } label: { Label("快捷键设置…", systemImage: "keyboard") }
-                }
+            Button {
+                activeSheet = .search
             } label: {
-                Image(systemName: "ellipsis.circle")
+                Image(systemName: "magnifyingglass")
             }
-            .accessibilityLabel("更多")
+            .keyboardShortcut("f", modifiers: .command)
+            .help("搜索")
+            .accessibilityLabel("搜索")
         }
     }
 
@@ -467,5 +467,48 @@ struct ToolModeBar: View {
             active ? Color.accentColor.opacity(0.16) : Color.clear,
             in: RoundedRectangle(cornerRadius: 6)
         )
+    }
+}
+
+
+// MARK: - Menu commands wired to the focused document window
+
+/// 当前聚焦文档窗口可执行的菜单操作（供顶部菜单栏命令调用）。
+struct DocumentActions {
+    var showShortcuts: () -> Void
+    var showExport: () -> Void
+}
+
+struct DocumentActionsKey: FocusedValueKey {
+    typealias Value = DocumentActions
+}
+
+extension FocusedValues {
+    var documentActions: DocumentActions? {
+        get { self[DocumentActionsKey.self] }
+        set { self[DocumentActionsKey.self] = newValue }
+    }
+}
+
+/// 应用菜单（显示应用名称的那一块）里的「快捷键设置…」，以及文件菜单里的「导出 PNG…」。
+struct OhMyGraffleCommands: Commands {
+    @FocusedValue(\.documentActions) private var actions
+
+    var body: some Commands {
+        CommandGroup(replacing: .appSettings) {
+            Button("快捷键设置…") {
+                actions?.showShortcuts()
+            }
+            .keyboardShortcut(",", modifiers: .command)
+            .disabled(actions == nil)
+        }
+
+        CommandGroup(after: .saveItem) {
+            Button("导出 PNG…") {
+                actions?.showExport()
+            }
+            .keyboardShortcut("e", modifiers: [.command, .shift])
+            .disabled(actions == nil)
+        }
     }
 }
