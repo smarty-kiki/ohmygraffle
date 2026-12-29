@@ -88,7 +88,16 @@ enum InspectorElementType: String, Hashable, Identifiable, CaseIterable {
 struct InspectorPanel: View {
     @Bindable var model: EditorModel
     @State private var selectedType: InspectorElementType?
-    @State private var zOrderDropTarget: UUID?
+
+    // 图层拖拽排序状态（自定义拖拽：实时挤压预览 + 拖拽行跟随指针，原位置不留占位）。
+    @State private var draggingZOrderID: UUID?
+    @State private var draggingZOrderStartIndex: Int?
+    @State private var zOrderDragTranslation: CGFloat = 0
+    @State private var zOrderPreviewOrder: [UUID] = []
+
+    private let zOrderRowHeight: CGFloat = 28
+    private let zOrderRowSpacing: CGFloat = 4
+    private var zOrderRowStep: CGFloat { zOrderRowHeight + zOrderRowSpacing }
 
     /// 顶部标题 / type tabs 区域固定高度，切换单选、复选、未选中时高度不变。
     private let headerAreaHeight: CGFloat = 40
@@ -141,9 +150,13 @@ struct InspectorPanel: View {
         }
         .onChange(of: model.selection) { _, _ in
             resetTypeSelection()
+            resetZOrderDrag()
         }
         .onAppear { syncEditingScope() }
-        .onDisappear { model.inspectorEditingScope = nil }
+        .onDisappear {
+            model.inspectorEditingScope = nil
+            resetZOrderDrag()
+        }
     }
 
     // MARK: Header (single: type title; multi: type tabs)
@@ -426,75 +439,119 @@ struct InspectorPanel: View {
     }
 
     /// 所选图层列表：纵向排列，可直接拖拽条目调整叠放顺序（上方为更靠前）。
+    /// 拖拽时行本身跟随指针移动，不保留原位置占位；经过其它行时其它行实时让位。
     private var layerOrderList: some View {
         let items = selectedZOrderItemsTopFirst
-        return VStack(alignment: .leading, spacing: 4) {
-            ForEach(items) { item in
-                HStack(spacing: 6) {
-                    Image(systemName: "line.3.horizontal")
-                        .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(.tertiary)
-                    Image(systemName: item.symbol)
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(Color.accentColor)
-                        .frame(width: 16, alignment: .center)
-                    Text(item.title)
-                        .font(.caption)
-                        .lineLimit(1)
-                    Spacer(minLength: 4)
-                    if item.id == items.first?.id {
-                        Text("最上层")
-                            .font(.system(size: 10))
-                            .foregroundStyle(.secondary)
-                    } else if item.id == items.last?.id {
-                        Text("最下层")
-                            .font(.system(size: 10))
-                            .foregroundStyle(.secondary)
-                    }
-                }
-                .padding(.horizontal, 7)
-                .padding(.vertical, 5)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(
-                    zOrderDropTarget == item.id ? Color.accentColor.opacity(0.14) : Color(nsColor: .controlBackgroundColor),
-                    in: RoundedRectangle(cornerRadius: 6)
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: 6)
-                        .stroke(zOrderDropTarget == item.id ? Color.accentColor.opacity(0.5) : Color.primary.opacity(0.06), lineWidth: 1)
-                )
-                .contentShape(Rectangle())
-                .draggable(item.id.uuidString)
-                .dropDestination(for: String.self) { dropped, _ in
-                    guard let first = dropped.first, let draggedID = UUID(uuidString: first), draggedID != item.id else {
-                        return false
-                    }
-                    moveZOrderItem(draggedID, onto: item.id)
-                    return true
-                } isTargeted: { targeted in
-                    if targeted {
-                        zOrderDropTarget = item.id
-                    } else if zOrderDropTarget == item.id {
-                        zOrderDropTarget = nil
-                    }
-                }
-                .accessibilityLabel("\(item.title)，拖动调整叠放顺序")
+        let count = items.count
+        let totalHeight = CGFloat(count) * zOrderRowHeight + CGFloat(max(count - 1, 0)) * zOrderRowSpacing
+        return ZStack(alignment: .topLeading) {
+            ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
+                let isDragging = draggingZOrderID == item.id
+                let slot = zOrderDisplaySlot(for: item.id, fallback: index)
+                let y: CGFloat = isDragging
+                    ? CGFloat(draggingZOrderStartIndex ?? index) * zOrderRowStep + zOrderDragTranslation
+                    : CGFloat(slot) * zOrderRowStep
+                layerOrderRow(item, isTop: slot == 0, isBottom: slot == count - 1, isDragging: isDragging)
+                    .offset(y: y)
+                    .zIndex(isDragging ? 1 : 0)
+                    .animation(isDragging ? nil : .easeInOut(duration: 0.14), value: zOrderPreviewOrder)
+                    .gesture(zOrderDragGesture(for: item, index: index, items: items))
             }
+        }
+        .frame(maxWidth: .infinity, minHeight: totalHeight, maxHeight: totalHeight, alignment: .topLeading)
+    }
+
+    private func layerOrderRow(_ item: ZOrderItem, isTop: Bool, isBottom: Bool, isDragging: Bool) -> some View {
+        HStack(spacing: 6) {
+            Image(systemName: "line.3.horizontal")
+                .font(.system(size: 10, weight: .semibold))
+                .foregroundStyle(.tertiary)
+            Image(systemName: item.symbol)
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(Color.accentColor)
+                .frame(width: 16, alignment: .center)
+            Text(item.title)
+                .font(.caption)
+                .lineLimit(1)
+            Spacer(minLength: 4)
+            if isTop {
+                Text("最上层")
+                    .font(.system(size: 10))
+                    .foregroundStyle(.secondary)
+            } else if isBottom {
+                Text("最下层")
+                    .font(.system(size: 10))
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .padding(.horizontal, 7)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(height: zOrderRowHeight)
+        .background(
+            isDragging ? Color.accentColor.opacity(0.18) : Color(nsColor: .controlBackgroundColor),
+            in: RoundedRectangle(cornerRadius: 6)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 6)
+                .stroke(isDragging ? Color.accentColor.opacity(0.55) : Color.primary.opacity(0.06), lineWidth: 1)
+        )
+        .shadow(color: isDragging ? Color.black.opacity(0.16) : Color.clear, radius: isDragging ? 5 : 0, y: isDragging ? 2 : 0)
+        .contentShape(Rectangle())
+        .accessibilityLabel("\(item.title)，拖动调整叠放顺序")
+    }
+
+    private func zOrderDisplaySlot(for id: UUID, fallback: Int) -> Int {
+        zOrderPreviewOrder.firstIndex(of: id) ?? fallback
+    }
+
+    private func zOrderDragGesture(for item: ZOrderItem, index: Int, items: [ZOrderItem]) -> some Gesture {
+        DragGesture(minimumDistance: 2)
+            .onChanged { value in
+                if draggingZOrderID != item.id {
+                    draggingZOrderID = item.id
+                    draggingZOrderStartIndex = index
+                    zOrderDragTranslation = 0
+                    zOrderPreviewOrder = items.map(\.id)
+                }
+                zOrderDragTranslation = value.translation.height
+                guard let start = draggingZOrderStartIndex else { return }
+                let raw = CGFloat(start) + value.translation.height / zOrderRowStep
+                let target = min(max(Int(raw.rounded()), 0), max(items.count - 1, 0))
+                var order = items.map(\.id)
+                order.removeAll { $0 == item.id }
+                order.insert(item.id, at: min(max(target, 0), order.count))
+                if order != zOrderPreviewOrder {
+                    withAnimation(.easeInOut(duration: 0.14)) {
+                        zOrderPreviewOrder = order
+                    }
+                }
+            }
+            .onEnded { _ in
+                finishZOrderDrag(baseOrder: items.map(\.id))
+            }
+    }
+
+    private func finishZOrderDrag(baseOrder: [UUID]) {
+        guard draggingZOrderID != nil else { return }
+        let finalOrder = zOrderPreviewOrder.isEmpty ? baseOrder : zOrderPreviewOrder
+        let changed = finalOrder != baseOrder
+        withAnimation(.easeOut(duration: 0.12)) {
+            draggingZOrderID = nil
+            draggingZOrderStartIndex = nil
+            zOrderDragTranslation = 0
+            zOrderPreviewOrder = []
+        }
+        if changed {
+            // 模型存储自底向上，界面列表为从上到下，提交时反转。
+            model.reorderShapeLikeSelection(toOrder: Array(finalOrder.reversed()))
         }
     }
 
-    private func moveZOrderItem(_ draggedID: UUID, onto targetID: UUID) {
-        var items = selectedZOrderItemsTopFirst
-        guard let from = items.firstIndex(where: { $0.id == draggedID }),
-              let to = items.firstIndex(where: { $0.id == targetID }), from != to else {
-            zOrderDropTarget = nil
-            return
-        }
-        let dragged = items.remove(at: from)
-        items.insert(dragged, at: to)
-        zOrderDropTarget = nil
-        // 模型存储为自底向上，界面列表为从上到下，需要反转。
-        model.reorderShapeLikeSelection(toOrder: items.reversed().map(\.id))
+    private func resetZOrderDrag() {
+        draggingZOrderID = nil
+        draggingZOrderStartIndex = nil
+        zOrderDragTranslation = 0
+        zOrderPreviewOrder = []
     }
 
     private func compactIconButton(_ symbol: String, title: String, action: @escaping () -> Void) -> some View {
