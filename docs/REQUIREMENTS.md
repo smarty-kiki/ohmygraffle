@@ -7,7 +7,7 @@
 
 - macOS 原生 Swift（SwiftUI + AppKit/CoreGraphics），**中文界面**（不做英文）。
 - **一个画布**，无限空间（上下左右无限延伸）；无多画布/画板。
-- 文件：原生格式 `.omnidraft`（唯一可打开/导入/保存的格式）；导出仅 `.omnidraft` 与 PNG。
+- 文件：原生格式 `.graffle`（与 OmniGraffle 同后缀；唯一可打开/导入/保存的格式）；导出仅 `.graffle` 与 PNG。
 - 每次修改即自动保存（不做独立崩溃恢复）。
 - 顶部栏中间按苹果规范显示当前文件名（文档标题菜单）；长按/右键可显示文件所在目录（在「文件」中显示）。
 - 采用苹果文档型 App 架构（DocumentGroup / 文件 App 集成）。
@@ -15,7 +15,7 @@
 ## 功能清单
 
 ### A. 文档与导出
-- A1 原生文件格式 `.omnidraft`：保存 / 另存 / 打开（唯一打开类型）。
+- A1 原生文件格式 `.graffle`：保存 / 另存 / 打开（唯一打开类型）。
 - A2 导出 PNG：
   - A2.1 范围：整图按内容裁切（content bbox）、仅选中对象（不做当前视口）。
   - A2.2 倍率：不提供选择，固定 2x。
@@ -147,5 +147,5 @@
 
 - `Core/`：`OhMyGraffleCore` Swift Package（纯 Foundation + CoreGraphics + CoreText），可在 macOS 上 `swift test`。
 - `OhMyGraffle/`：macOS App（SwiftUI 外壳 + AppKit 画布），依赖本地 Package `OhMyGraffleCore`。
-- `.omnidraft`：单个 JSON 文件，顶层 `{format, version, document}`。
+- `.graffle`：单个 JSON 文件，顶层 `{format, version, document}`。
 - 撤销栈：`UndoHistory<OmniDocument>`，快照式 + 合并组（详见 `Core/Sources/OhMyGraffleCore/Editing/UndoHistory.swift`）。

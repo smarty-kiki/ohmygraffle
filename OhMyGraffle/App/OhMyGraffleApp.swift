@@ -3,13 +3,20 @@ import UniformTypeIdentifiers
 import OhMyGraffleCore
 
 extension UTType {
-    /// `.omnidraft` 原生文档类型（与 Config/Info.plist 中的 UTExportedTypeDeclarations 对应）。
-    static let omnidraft = UTType(exportedAs: "com.ohmygraffle.omnidraft")
+    /// `.graffle` 原生文档类型（与 Config/Info.plist 中的 UTExportedTypeDeclarations 对应；与 OmniGraffle 同后缀）。
+    static let graffleDocument = UTType(exportedAs: "com.ohmygraffle.graffle")
 }
 
-/// `.omnidraft` 的 FileDocument 包装：DocumentGroup 负责新建 / 打开 / 自动保存 / 文档标题菜单（A1、A3、A4）。
+/// `.graffle` 的 FileDocument 包装：DocumentGroup 负责新建 / 打开 / 自动保存 / 文档标题菜单（A1、A3、A4）。
 struct OmnidraftDocument: FileDocument {
-    static var readableContentTypes: [UTType] { [.omnidraft] }
+    static var readableContentTypes: [UTType] {
+        var types: [UTType] = [.graffleDocument]
+        // 与 OmniGraffle 共用 .graffle 后缀：同时接受系统按后缀解析出的类型，保证打开面板能选到自己的文件。
+        if let systemGraffle = UTType(filenameExtension: "graffle"), systemGraffle != .graffleDocument {
+            types.append(systemGraffle)
+        }
+        return types
+    }
 
     var document: OmniDocument
 

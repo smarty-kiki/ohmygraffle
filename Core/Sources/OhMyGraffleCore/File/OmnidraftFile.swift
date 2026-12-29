@@ -14,11 +14,11 @@ public enum OmnidraftError: Error, Equatable, LocalizedError {
     }
 }
 
-/// `.omnidraft` 原生文件格式（A1）。
+/// `.graffle` 原生文件格式（A1，与 OmniGraffle 同后缀；文件内容为本应用自己的 JSON 容器）。
 /// 单文件 JSON：`{ "format": "ohmygraffle.omnidraft", "version": 1, "document": { ... } }`
 public enum OmnidraftFile {
-    public static let fileExtension = "omnidraft"
-    public static let utiIdentifier = "com.ohmygraffle.omnidraft"
+    public static let fileExtension = "graffle"
+    public static let utiIdentifier = "com.ohmygraffle.graffle"
     public static let formatIdentifier = "ohmygraffle.omnidraft"
     public static let currentVersion = 1
 
@@ -28,7 +28,7 @@ public enum OmnidraftFile {
         var document: OmniDocument
     }
 
-    /// Encode a document to `.omnidraft` bytes (deterministic, human-readable JSON).
+    /// Encode a document to `.graffle` bytes (deterministic, human-readable JSON).
     public static func encode(_ document: OmniDocument) throws -> Data {
         let container = Container(format: formatIdentifier, version: currentVersion, document: document)
         let encoder = JSONEncoder()
@@ -37,7 +37,7 @@ public enum OmnidraftFile {
         return try encoder.encode(container)
     }
 
-    /// Decode & validate `.omnidraft` bytes.
+    /// Decode & validate `.graffle` bytes.
     public static func decode(_ data: Data) throws -> OmniDocument {
         guard !data.isEmpty else {
             throw OmnidraftError.invalidData("空文件")

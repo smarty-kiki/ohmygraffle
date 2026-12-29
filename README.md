@@ -3,7 +3,7 @@
 macOS 原生（Swift / SwiftUI + AppKit）的图表绘制工具，OmniGraffle 的简化版，核心场景为**概念图 / 流程图**。
 
 - 单画布、无限空间（无多画布 / 画板）
-- 原生文件格式 `.omnidraft`（单文件 JSON），导出 PNG（固定 2x，整图或仅选中，透明或白色背景）
+- 原生文件格式 `.graffle`（与 OmniGraffle 同后缀；内容为单文件 JSON），导出 PNG（固定 2x，整图或仅选中，透明或白色背景）
 - 形状（矩形 / 圆角矩形 / 菱形 / 文字块 / 泳道 / 图片）、连接线（正交折线：自动优化 / 手工折点）、分组、图层（图层树 + 拖拽排序 / 分组）
 - 自研 **D20 自动排列连接点**：同一节点某条边上多条连接线时，连接点集中在该边中部、间距均匀，换边 / 增删连线自动重排
 - 自动布局（层级 / 径向 / 自动走线 / 自动对齐 / 自动连线）、搜索、检查器、调色板、样式预设 / 吸管 / 样式复制粘贴、快捷键可自定义
@@ -22,7 +22,7 @@ ohmygraffle/
 │   │   ├── Geometry/             ConnectionPointCalculator(D20) / OrthogonalRouter(E2b) / ConnectionResolver(E7)
 │   │   ├── Layout/               LayoutEngine(H1–H5)
 │   │   ├── Editing/              DocumentEditing / UndoHistory(A6)
-│   │   ├── File/                 OmnidraftFile(.omnidraft)
+│   │   ├── File/                 OmnidraftFile(.graffle)
 │   │   ├── Export/               DocumentRenderer(共享渲染器) / PNGRenderer(A2)
 │   │   └── Search/               DocumentSearch(K4)
 │   └── Tests/OhMyGraffleCoreTests/   122 个 XCTest（macOS 直接可跑）
@@ -30,7 +30,7 @@ ohmygraffle/
 │   ├── App/                      OhMyGraffleApp(DocumentGroup) / OmnidraftDocument(FileDocument) / EditorModel / Shortcuts
 │   ├── Canvas/                   CanvasNSView(绘制 + 鼠标键盘交互) / MinimapView
 │   └── Views/                    EditorRootView / InspectorPanel / LayerPanel / SearchView / ExportSheet / ShortcutsSettingsView
-├── Config/Info.plist             文档类型与 .omnidraft UTI
+├── Config/Info.plist             文档类型与 .graffle UTI
 └── OhMyGraffle.xcodeproj
 ```
 
