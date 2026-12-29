@@ -978,11 +978,11 @@ final class EditorModel {
 
     // MARK: Text editing (D8 / E7)
 
-    func beginTextEditing(shapeID: UUID) {
+    func beginTextEditing(shapeID: UUID, initialText: String? = nil) {
         guard let shape = document.shape(withID: shapeID) else { return }
         selection = [shapeID]
         selectedWaypoint = nil
-        textEditBuffer = shape.text
+        textEditBuffer = initialText ?? shape.text
         textEditTarget = .shape(shapeID)
     }
 

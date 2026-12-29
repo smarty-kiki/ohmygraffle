@@ -285,7 +285,6 @@ struct DocumentScreen: View {
 struct TextEditOverlay: View {
     @Bindable var model: EditorModel
     let target: TextEditTarget
-    @FocusState private var focused: Bool
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -301,14 +300,13 @@ struct TextEditOverlay: View {
                 }
                 .bold()
             }
-            TextEditor(text: $model.textEditBuffer)
-                .font(.body)
-                .frame(minHeight: 72, maxHeight: 120)
-                .scrollContentBackground(.hidden)
-                .padding(6)
-                .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 8))
-                .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.secondary.opacity(0.3), lineWidth: 1))
-                .focused($focused)
+            TextEditArea(text: $model.textEditBuffer, onCancel: {
+                model.cancelTextEditing()
+            })
+            .frame(height: 84)
+            .padding(6)
+            .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 8))
+            .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.secondary.opacity(0.3), lineWidth: 1))
         }
         .padding(12)
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
@@ -317,11 +315,6 @@ struct TextEditOverlay: View {
         .onExitCommand {
             // ESC 等同于点击「取消」。
             model.cancelTextEditing()
-        }
-        .onAppear {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
-                focused = true
-            }
         }
     }
 

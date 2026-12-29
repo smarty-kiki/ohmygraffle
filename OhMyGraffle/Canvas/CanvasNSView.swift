@@ -1261,7 +1261,10 @@ final class CanvasNSView: NSView {
 
     override func keyDown(with event: NSEvent) {
         guard let model else { super.keyDown(with: event); return }
-        if model.textEditTarget != nil { super.keyDown(with: event); return }
+        if model.textEditTarget != nil {
+            handleKeyWhileEditingText(event, model: model)
+            return
+        }
         let key = ShortcutKey.from(event: event)
         // 形状模式（含按住 D）：↑/↓ 切换要绘制的形状种类，而不是移动选中对象。
         if model.tool == .shape, key.modifiers.isEmpty, key.input == "up" || key.input == "down" {
@@ -1359,6 +1362,59 @@ final class CanvasNSView: NSView {
                 return
             }
             execute(command)
+            return
+        }
+        // 选中单个形状 / 文本框时直接打字：立刻进入文字编辑弹层，并把输入的字符带进去。
+        if let typed = printableTypedText(from: event), beginTypingOnSelectedShape(with: typed, model: model) {
+            return
+        }
+        super.keyDown(with: event)
+    }
+
+    /// 提取可直接用于文字输入的字符（排除命令/控制/选项组合键以及功能键、控制字符）。
+    private func printableTypedText(from event: NSEvent) -> String? {
+        let blocked: NSEvent.ModifierFlags = [.command, .control, .option]
+        guard event.modifierFlags.intersection(blocked).isEmpty else { return nil }
+        guard let chars = event.characters, !chars.isEmpty else { return nil }
+        for scalar in chars.unicodeScalars {
+            if scalar.value < 32 || scalar.value == 127 { return nil }
+            if scalar.value >= 0xF700 && scalar.value <= 0xF8FF { return nil }
+        }
+        return chars
+    }
+
+    /// 单选了可编辑文字的形状/文本框时，进入文字编辑并把已输入的字符放在已有文字后面。
+    private func beginTypingOnSelectedShape(with typed: String, model: EditorModel) -> Bool {
+        let shapes = model.selectedShapes
+        guard model.selection.count == 1, shapes.count == 1 else { return false }
+        let shape = shapes[0]
+        if case .image = shape.kind { return false }
+        model.beginTextEditing(shapeID: shape.id, initialText: shape.text + typed)
+        needsDisplay = true
+        return true
+    }
+
+    /// 文字编辑弹层已经打开、但输入框尚未拿到第一响应者（或焦点在画布上）时，
+    /// 把按键直接写入编辑缓冲，保证立即进入并保持输入状态、不丢第一个字符。
+    private func handleKeyWhileEditingText(_ event: NSEvent, model: EditorModel) {
+        let key = ShortcutKey.from(event: event)
+        if key.input == "escape" {
+            model.cancelTextEditing()
+            needsDisplay = true
+            return
+        }
+        if key.input == "delete" {
+            if !model.textEditBuffer.isEmpty {
+                model.textEditBuffer.removeLast()
+            }
+            return
+        }
+        if key.input == "return" {
+            model.textEditBuffer += "\n"
+            return
+        }
+        if let typed = printableTypedText(from: event) {
+            model.textEditBuffer += typed
             return
         }
         super.keyDown(with: event)
