@@ -24,7 +24,7 @@ enum ToolMode: String, CaseIterable, Identifiable {
         case .select: return "cursorarrow"
         case .shape: return "square.on.square"
         case .connector: return "arrow.up.right"
-        case .text: return "textformat"
+        case .text: return "text.cursor"
         case .hand: return "hand.raised"
         }
     }

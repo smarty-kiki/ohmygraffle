@@ -135,33 +135,9 @@ struct DocumentScreen: View {
 
     @ToolbarContentBuilder
     private var toolbarContent: some ToolbarContent {
-        // 五个工具模式（选择 / 形状 / 连接线 / 文字 / 抓手）放在顶部工具栏
-        ToolbarItemGroup(placement: .navigation) {
-            Picker("工具", selection: $model.tool) {
-                ForEach(ToolMode.allCases) { mode in
-                    Text(mode.title).tag(mode)
-                }
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .frame(width: 240)
-            .help("模式：也可按住 S 形状 / C 连接线 / T 文字 / 空格 抓手，松开回到选择")
-            .accessibilityLabel("工具模式")
-
-            if model.tool == .shape {
-                Menu {
-                    ForEach(ShapeToolKind.allCases) { kind in
-                        Button {
-                            model.shapeToolKind = kind
-                        } label: {
-                            Label(kind.title, systemImage: kind.symbol)
-                        }
-                    }
-                } label: {
-                    Label(model.shapeToolKind.title, systemImage: model.shapeToolKind.symbol)
-                }
-                .help("选择要绘制的形状")
-            }
+        // 五个工具模式（选择 / 形状 / 连接线 / 文字 / 抓手）：放在顶部工具栏居中位置
+        ToolbarItem(placement: .principal) {
+            ToolModeBar(model: model)
         }
 
         ToolbarItemGroup(placement: .navigation) {
@@ -475,5 +451,66 @@ struct TextEditOverlay: View {
         case .shape: return "编辑文字"
         case .connectorLabel: return "编辑连接线文字标签"
         }
+    }
+}
+
+
+// MARK: - Tool mode bar (顶部工具栏居中，保留原图标 + 文字)
+
+struct ToolModeBar: View {
+    @Bindable var model: EditorModel
+
+    var body: some View {
+        HStack(spacing: 2) {
+            ForEach(ToolMode.allCases) { mode in
+                Button {
+                    model.tool = mode
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: mode.symbol)
+                            .font(.system(size: 13))
+                        Text(mode.title)
+                            .font(.system(size: 12))
+                    }
+                    .padding(.horizontal, 8)
+                    .frame(height: 28)
+                    .foregroundStyle(model.tool == mode ? Color.accentColor : Color.primary)
+                    .background(
+                        model.tool == mode ? Color.accentColor.opacity(0.16) : Color.clear,
+                        in: RoundedRectangle(cornerRadius: 6)
+                    )
+                }
+                .buttonStyle(.plain)
+                .help(mode.title)
+                .accessibilityLabel(mode.title)
+            }
+
+            if model.tool == .shape {
+                Divider()
+                    .frame(height: 16)
+                    .padding(.horizontal, 2)
+                Menu {
+                    ForEach(ShapeToolKind.allCases) { kind in
+                        Button {
+                            model.shapeToolKind = kind
+                        } label: {
+                            Label(kind.title, systemImage: kind.symbol)
+                        }
+                    }
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: model.shapeToolKind.symbol)
+                        Text(model.shapeToolKind.title)
+                    }
+                    .font(.system(size: 12))
+                    .padding(.horizontal, 6)
+                    .frame(height: 28)
+                }
+                .menuStyle(.borderlessButton)
+                .fixedSize()
+                .help("选择要绘制的形状")
+            }
+        }
+        .fixedSize()
     }
 }
