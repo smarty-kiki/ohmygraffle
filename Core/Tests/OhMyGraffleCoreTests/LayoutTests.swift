@@ -371,45 +371,50 @@ final class LayoutTests: XCTestCase {
         assertNoOverlaps(doc, [a.id, b.id])
     }
 
-    // MARK: - H4 radialLayout
+    // MARK: - H4 思维导图（左右展开）
 
-    func testRadialRootCenterAndRingDistances() {
+    func testMindmapRootCenterAndBranchSides() {
         let root = makeShape(id: UUID(), x: 0, y: 0)
         let child1 = makeShape(id: UUID(), x: 400, y: 50)
         let child2 = makeShape(id: UUID(), x: -300, y: 200)
         let child3 = makeShape(id: UUID(), x: 50, y: 500)
-        let lonely = makeShape(id: UUID(), x: 700, y: 700)
+        let lonely = makeShape(id: UUID(), x: 700, y: 700) // unreachable → also a root branch
         let all = [root, child1, child2, child3, lonely]
         var doc = makeDocument(all)
         addConnector(&doc, from: root.id, to: child1.id)
         addConnector(&doc, from: root.id, to: child2.id)
-        addConnector(&doc, from: child3.id, to: root.id) // reverse direction still reachable
+        addConnector(&doc, from: child3.id, to: root.id) // undirected edge still a branch
         let originalCenter = boundingBoxCenter(all.map(\.frame))
 
-        LayoutEngine.radialLayout(document: &doc, rootID: root.id, ringSpacing: 120)
+        LayoutEngine.radialLayout(document: &doc, rootID: root.id, ringSpacing: 80, nodeSpacing: 40)
 
         let sr = doc.shape(withID: root.id)!
         XCTAssertEqual(sr.frame.center.x, originalCenter.x, accuracy: 0.5)
         XCTAssertEqual(sr.frame.center.y, originalCenter.y, accuracy: 0.5)
-        XCTAssertEqual(sr.frame.width, root.frame.width, accuracy: 0.001)
-        XCTAssertEqual(sr.frame.height, root.frame.height, accuracy: 0.001)
+        XCTAssertEqual(sr.frame.size, root.frame.size)
 
-        // Level-1 nodes sit on a ring of radius ringSpacing around the root center.
-        for child in [child1, child2, child3] {
-            let sf = doc.shape(withID: child.id)!
-            XCTAssertEqual(sf.frame.center.distance(to: sr.frame.center), 120, accuracy: 0.5)
-            XCTAssertEqual(sf.frame.width, child.frame.width, accuracy: 0.001)
-            XCTAssertEqual(sf.frame.height, child.frame.height, accuracy: 0.001)
+        // 4 branches → first two on the right, last two on the left, stacked top-to-bottom.
+        let rightX = originalCenter.x + 50 + 80 + 50
+        let leftX = originalCenter.x - 50 - 80 - 50
+        let c1 = doc.shape(withID: child1.id)!
+        let c2 = doc.shape(withID: child2.id)!
+        let c3 = doc.shape(withID: child3.id)!
+        let cl = doc.shape(withID: lonely.id)!
+        XCTAssertEqual(c1.frame.center.x, rightX, accuracy: 0.5)
+        XCTAssertEqual(c2.frame.center.x, rightX, accuracy: 0.5)
+        XCTAssertEqual(c3.frame.center.x, leftX, accuracy: 0.5)
+        XCTAssertEqual(cl.frame.center.x, leftX, accuracy: 0.5)
+        XCTAssertLessThan(c1.frame.midY, c2.frame.midY)
+        XCTAssertLessThan(c3.frame.midY, cl.frame.midY)
+        XCTAssertEqual(c1.frame.center.y, c3.frame.center.y, accuracy: 0.5)
+        XCTAssertEqual(c2.frame.center.y, cl.frame.center.y, accuracy: 0.5)
+        assertNoOverlaps(doc, [root.id, child1.id, child2.id, child3.id, lonely.id])
+        for s in [child1, child2, child3, lonely] {
+            XCTAssertEqual(doc.shape(withID: s.id)!.frame.size, s.frame.size)
         }
-
-        // Unreachable node gets its own ring after the furthest level (level 2).
-        let sl = doc.shape(withID: lonely.id)!
-        XCTAssertEqual(sl.frame.center.distance(to: sr.frame.center), 240, accuracy: 0.5)
-        XCTAssertEqual(sl.frame.width, lonely.frame.width, accuracy: 0.001)
-        XCTAssertEqual(sl.frame.height, lonely.frame.height, accuracy: 0.001)
     }
 
-    func testRadialDefaultRootPrefersInDegreeZeroWithMaxOutDegree() {
+    func testMindmapDefaultsToEarliestCreatedShapeAsRoot() {
         let other = makeShape(id: UUID(), x: 0, y: 0)
         let hub = makeShape(id: UUID(), x: 200, y: 200)
         let leaf1 = makeShape(id: UUID(), x: 400, y: 0)
@@ -421,21 +426,88 @@ final class LayoutTests: XCTestCase {
         addConnector(&doc, from: hub.id, to: leaf2.id)
         let originalCenter = boundingBoxCenter(all.map(\.frame))
 
-        // No rootID: hub is an in-degree-0 node with the largest out-degree.
-        LayoutEngine.radialLayout(document: &doc, ringSpacing: 100)
+        // No rootID: earliest shape in document order (`other`) becomes the center,
+        // even though `hub` has a larger out-degree.
+        LayoutEngine.radialLayout(document: &doc, ringSpacing: 80, nodeSpacing: 40)
 
-        let sh = doc.shape(withID: hub.id)!
-        XCTAssertEqual(sh.frame.center.x, originalCenter.x, accuracy: 0.5)
-        XCTAssertEqual(sh.frame.center.y, originalCenter.y, accuracy: 0.5)
-
-        for id in [leaf1.id, leaf2.id] {
-            let sf = doc.shape(withID: id)!
-            // leaf1 and leaf2 are 1 hop from hub.
-            XCTAssertEqual(sf.frame.center.distance(to: sh.frame.center), 100, accuracy: 0.5)
-        }
-        // other is only reachable via leaf1 → BFS hop distance 2 → radius 2 * ringSpacing.
         let so = doc.shape(withID: other.id)!
-        XCTAssertEqual(so.frame.center.distance(to: sh.frame.center), 200, accuracy: 0.5)
+        XCTAssertEqual(so.frame.center.x, originalCenter.x, accuracy: 0.5)
+        XCTAssertEqual(so.frame.center.y, originalCenter.y, accuracy: 0.5)
+
+        // Tree from `other`: leaf1 (depth1) → hub (depth2) → leaf2 (depth3), all on the right.
+        let sLeaf1 = doc.shape(withID: leaf1.id)!
+        let sh = doc.shape(withID: hub.id)!
+        let sLeaf2 = doc.shape(withID: leaf2.id)!
+        XCTAssertGreaterThan(sLeaf1.frame.center.x, so.frame.maxX)
+        XCTAssertGreaterThan(sh.frame.center.x, sLeaf1.frame.maxX)
+        XCTAssertGreaterThan(sLeaf2.frame.center.x, sh.frame.maxX)
+        assertNoOverlaps(doc, [other.id, hub.id, leaf1.id, leaf2.id])
+    }
+
+    func testMindmapSplitsRootChildrenRightThenLeft() {
+        let expectedSides: [[String]] = [
+            ["R"],
+            ["R", "L"],
+            ["R", "R", "L"],
+            ["R", "R", "L", "L"]
+        ]
+        for sides in expectedSides {
+            let root = makeShape(id: UUID(), x: 0, y: 0)
+            let children = sides.enumerated().map { i, _ in
+                makeShape(id: UUID(), x: 500, y: CGFloat(i) * 150)
+            }
+            var doc = makeDocument([root] + children)
+            for child in children {
+                addConnector(&doc, from: root.id, to: child.id)
+            }
+            LayoutEngine.radialLayout(document: &doc, ringSpacing: 80, nodeSpacing: 40)
+            let sr = doc.shape(withID: root.id)!
+            var rightYs: [CGFloat] = []
+            var leftYs: [CGFloat] = []
+            for (i, child) in children.enumerated() {
+                let sf = doc.shape(withID: child.id)!
+                if sides[i] == "R" {
+                    XCTAssertGreaterThan(sf.frame.center.x, sr.frame.maxX, "case n=\(sides.count) child \(i)")
+                    rightYs.append(sf.frame.center.y)
+                } else {
+                    XCTAssertLessThan(sf.frame.center.x, sr.frame.minX, "case n=\(sides.count) child \(i)")
+                    leftYs.append(sf.frame.center.y)
+                }
+            }
+            XCTAssertEqual(rightYs, rightYs.sorted(), "right branches keep order top-to-bottom")
+            XCTAssertEqual(leftYs, leftYs.sorted(), "left branches keep order top-to-bottom")
+            assertNoOverlaps(doc, [root.id] + children.map(\.id))
+        }
+    }
+
+    func testMindmapSubtreeStaysOnItsSideAndExpandsOutward() {
+        let root = makeShape(id: UUID(), x: 0, y: 0)
+        let rightBranch = makeShape(id: UUID(), x: 200, y: 0)
+        let leftBranch = makeShape(id: UUID(), x: -200, y: 0)
+        let rightGrand = makeShape(id: UUID(), x: 400, y: 0)
+        let leftGrand = makeShape(id: UUID(), x: -400, y: 0)
+        var doc = makeDocument([root, rightBranch, leftBranch, rightGrand, leftGrand])
+        addConnector(&doc, from: root.id, to: rightBranch.id)
+        addConnector(&doc, from: root.id, to: leftBranch.id)
+        addConnector(&doc, from: rightBranch.id, to: rightGrand.id)
+        addConnector(&doc, from: leftBranch.id, to: leftGrand.id)
+
+        LayoutEngine.radialLayout(document: &doc, ringSpacing: 80, nodeSpacing: 40)
+        let sr = doc.shape(withID: root.id)!
+        let rb = doc.shape(withID: rightBranch.id)!
+        let lb = doc.shape(withID: leftBranch.id)!
+        let rg = doc.shape(withID: rightGrand.id)!
+        let lg = doc.shape(withID: leftGrand.id)!
+        XCTAssertGreaterThan(rb.frame.center.x, sr.frame.maxX)
+        XCTAssertGreaterThan(rg.frame.center.x, rb.frame.maxX, "right subtree continues right")
+        XCTAssertLessThan(lb.frame.center.x, sr.frame.minX)
+        XCTAssertLessThan(lg.frame.center.x, lb.frame.minX, "left subtree continues left")
+        // Two direct children → first right, second left; single-child subtrees align vertically with the root.
+        XCTAssertEqual(rb.frame.center.y, sr.frame.center.y, accuracy: 0.5)
+        XCTAssertEqual(lb.frame.center.y, sr.frame.center.y, accuracy: 0.5)
+        XCTAssertEqual(rg.frame.center.y, sr.frame.center.y, accuracy: 0.5)
+        XCTAssertEqual(lg.frame.center.y, sr.frame.center.y, accuracy: 0.5)
+        assertNoOverlaps(doc, [root.id, rightBranch.id, leftBranch.id, rightGrand.id, leftGrand.id])
     }
 
     // MARK: - H5 autoConnect

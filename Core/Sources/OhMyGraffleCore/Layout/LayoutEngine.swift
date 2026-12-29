@@ -129,14 +129,20 @@ public enum LayoutEngine {
         }
     }
 
-    // MARK: - H4 思维导图 / 径向布局
+    // MARK: - H4 思维导图布局（根居中，分支向左右展开）
 
-    /// H4 思维导图 / 径向布局：`rootID` 居中，其它节点按到根的跳数分环（`ringSpacing`），环内均匀分布。
+    /// H4 思维导图布局：
+    /// - 根节点取 `rootID`（若在范围内），否则取文档顺序最早创建的所选形状，放在整体包围盒中心；
+    /// - 根节点的直接分支按数量均衡分配到左右两侧：右侧取前 ceil(n/2) 个，左侧取其余 floor(n/2) 个
+    ///   （1 个→右；2 个→右、左；3 个→右、右、左；4 个→右、右、左、左）；
+    /// - 每个分支的后续子分支沿同一侧继续向外水平展开，纵向按子树高度紧凑排布。
+    /// `ringSpacing` 为列与列之间的水平间距，`nodeSpacing` 为兄弟子树之间的垂直间距。
     public static func radialLayout(
         document: inout OmniDocument,
         rootID: UUID? = nil,
         shapeIDs: Set<UUID>? = nil,
-        ringSpacing: CGFloat = 120
+        ringSpacing: CGFloat = 80,
+        nodeSpacing: CGFloat = 40
     ) {
         let allShapes = document.allShapes()
         let scopeSet: Set<UUID> = shapeIDs ?? Set(allShapes.map(\.id))
@@ -153,121 +159,156 @@ public enum LayoutEngine {
         }
         let center = boundingBoxCenter(of: scoped.map(\.frame))
 
-        // Directed edges within scope for root selection and undirected adjacency for BFS.
-        var outgoing: [UUID: [UUID]] = [:]
-        var incoming: [UUID: [UUID]] = [:]
-        var adjacent: [UUID: [UUID]] = [:]
-        var seenDirected = Set<DirectedEdge>()
-        var seenAdjacent = Set<DirectedEdge>()
-        for c in document.allConnectors() {
-            let s = c.source.objectID
-            let t = c.target.objectID
-            guard s != t, scopeIDs.contains(s), scopeIDs.contains(t) else { continue }
-            if seenDirected.insert(DirectedEdge(from: s, to: t)).inserted {
-                outgoing[s, default: []].append(t)
-                incoming[t, default: []].append(s)
-            }
-            if seenAdjacent.insert(DirectedEdge(from: s, to: t)).inserted,
-               seenAdjacent.insert(DirectedEdge(from: t, to: s)).inserted {
-                adjacent[s, default: []].append(t)
-                adjacent[t, default: []].append(s)
-            }
-        }
-        // Deterministic neighbor order: document order.
-        for id in order {
-            adjacent[id]?.sort { (documentIndex[$0] ?? 0) < (documentIndex[$1] ?? 0) }
-        }
-
-        // Root: explicit rootID if in scope; else an in-degree-0 node with max out-degree;
-        // else the first node in document order.
+        // 根节点：显式 rootID 优先；否则取最早创建（文档顺序最靠前）的形状。
         let root: UUID
         if let rootID, scopeIDs.contains(rootID) {
             root = rootID
         } else {
-            let sources = order.filter { (incoming[$0] ?? []).isEmpty }
-            if let first = sources.first {
-                var best = first
-                var bestOut = (outgoing[first] ?? []).count
-                for id in sources.dropFirst() {
-                    let d = (outgoing[id] ?? []).count
-                    if d > bestOut {
-                        best = id
-                        bestOut = d
-                    }
-                }
-                root = best
-            } else {
-                root = order[0]
-            }
+            root = order[0]
         }
 
-        // BFS: hop distance = ring level; deterministic discovery order.
-        var level: [UUID: Int] = [root: 0]
-        var parent: [UUID: UUID] = [:]
-        var bfsOrder: [UUID] = [root]
+        // 无向邻接表；邻居顺序按文档顺序，保证结果确定。
+        var adjacent: [UUID: [UUID]] = [:]
+        for c in document.allConnectors() {
+            let s = c.source.objectID
+            let t = c.target.objectID
+            guard s != t, scopeIDs.contains(s), scopeIDs.contains(t) else { continue }
+            if !(adjacent[s] ?? []).contains(t) { adjacent[s, default: []].append(t) }
+            if !(adjacent[t] ?? []).contains(s) { adjacent[t, default: []].append(s) }
+        }
+        for id in order {
+            adjacent[id]?.sort { (documentIndex[$0] ?? 0) < (documentIndex[$1] ?? 0) }
+        }
+
+        // 从根做 BFS 生成树；没有连接到根的孤立形状也作为根的分支参与左右分布。
+        var children: [UUID: [UUID]] = [:]
+        var visited: Set<UUID> = [root]
         var queue: [UUID] = [root]
         var head = 0
         while head < queue.count {
             let u = queue[head]
             head += 1
-            let nextLevel = (level[u] ?? 0) + 1
-            for v in adjacent[u] ?? [] where level[v] == nil {
-                level[v] = nextLevel
-                parent[v] = u
-                bfsOrder.append(v)
+            for v in adjacent[u] ?? [] where !visited.contains(v) {
+                visited.insert(v)
+                children[u, default: []].append(v)
                 queue.append(v)
             }
         }
+        let unreachable = order.filter { !visited.contains($0) }
+        if !unreachable.isEmpty {
+            children[root, default: []].append(contentsOf: unreachable)
+        }
+        for id in order {
+            children[id]?.sort { (documentIndex[$0] ?? 0) < (documentIndex[$1] ?? 0) }
+        }
 
-        // Unreachable nodes get their own ring right after the furthest level.
-        let maxLevel = level.values.max() ?? 0
-        let unreachable = order.filter { level[$0] == nil }
-        for id in unreachable { level[id] = maxLevel + 1 }
-        let ringCount = (level.values.max() ?? 0) + 1
+        // 根的直接分支：前 ceil(n/2) 个放右侧，其余 floor(n/2) 个放左侧。
+        let rootChildren = children[root] ?? []
+        guard !rootChildren.isEmpty else {
+            if let frame = frames[root] {
+                document.updateShape(id: root) {
+                    $0.frame.origin = CGPoint(x: center.x - frame.width / 2, y: center.y - frame.height / 2)
+                }
+            }
+            return
+        }
+        let rightCount = (rootChildren.count + 1) / 2
+        let rightBranches = Array(rootChildren.prefix(rightCount))
+        let leftBranches = Array(rootChildren.dropFirst(rightCount))
 
-        var rings: [[UUID]] = Array(repeating: [], count: ringCount)
-        for id in bfsOrder { rings[level[id] ?? 0].append(id) }
-        for id in unreachable { rings[level[id] ?? 0].append(id) }
+        enum Side { case right, left }
+        var sideOf: [UUID: Side] = [:]
+        var depthOf: [UUID: Int] = [:]
+        func assignSide(_ id: UUID, side: Side, depth: Int) {
+            sideOf[id] = side
+            depthOf[id] = depth
+            for child in children[id] ?? [] {
+                assignSide(child, side: side, depth: depth + 1)
+            }
+        }
+        for id in rightBranches { assignSide(id, side: .right, depth: 1) }
+        for id in leftBranches { assignSide(id, side: .left, depth: 1) }
 
-        // Distribute each ring evenly. Per-ring angular offset: align ring k with the
-        // parents' angles on ring k-1 (circular mean) to reduce edge crossings.
-        var angleFor: [UUID: CGFloat] = [:]
+        // 每一侧的每一层确定一个列中心位置（按该层最大节点宽度）。
+        let maxDepth = depthOf.values.max() ?? 0
+        var rightWidths: [Int: CGFloat] = [:]
+        var leftWidths: [Int: CGFloat] = [:]
+        for id in order {
+            guard let side = sideOf[id], let depth = depthOf[id], let frame = frames[id] else { continue }
+            switch side {
+            case .right: rightWidths[depth] = max(rightWidths[depth] ?? 0, frame.width)
+            case .left: leftWidths[depth] = max(leftWidths[depth] ?? 0, frame.width)
+            }
+        }
+        var rightX: [Int: CGFloat] = [:]
+        var leftX: [Int: CGFloat] = [:]
+        let rootWidth = frames[root]?.width ?? 0
+        if maxDepth > 0 {
+            var cursor = center.x + rootWidth / 2 + ringSpacing
+            for depth in 1...maxDepth {
+                guard let width = rightWidths[depth], width > 0 else { continue }
+                rightX[depth] = cursor + width / 2
+                cursor += width + ringSpacing
+            }
+            cursor = center.x - rootWidth / 2 - ringSpacing
+            for depth in 1...maxDepth {
+                guard let width = leftWidths[depth], width > 0 else { continue }
+                leftX[depth] = cursor - width / 2
+                cursor -= width + ringSpacing
+            }
+        }
+
+        // 纵向：每棵子树的高度取自身高度与子树块高度的较大值，父节点垂直居中于子树块。
+        var subtreeHeights: [UUID: CGFloat] = [:]
+        func subtreeHeight(_ id: UUID) -> CGFloat {
+            if let cached = subtreeHeights[id] { return cached }
+            let ownHeight = frames[id]?.height ?? 0
+            let kids = children[id] ?? []
+            let result: CGFloat
+            if kids.isEmpty {
+                result = ownHeight
+            } else {
+                let kidsTotal = kids.reduce(CGFloat(0)) { $0 + subtreeHeight($1) }
+                    + nodeSpacing * CGFloat(kids.count - 1)
+                result = max(ownHeight, kidsTotal)
+            }
+            subtreeHeights[id] = result
+            return result
+        }
+
         var targets: [UUID: CGPoint] = [root: center]
-        angleFor[root] = 0
-        if ringCount > 1 {
-            for k in 1..<ringCount {
-                let nodes = rings[k]
-                let m = nodes.count
-                guard m > 0 else { continue }
-                let step = 2 * CGFloat.pi / CGFloat(m)
+        func place(_ id: UUID, top: CGFloat) {
+            guard let side = sideOf[id], let depth = depthOf[id] else { return }
+            let span = subtreeHeight(id)
+            let kids = children[id] ?? []
+            let x: CGFloat
+            switch side {
+            case .right: x = rightX[depth] ?? center.x
+            case .left: x = leftX[depth] ?? center.x
+            }
+            if kids.isEmpty {
+                targets[id] = CGPoint(x: x, y: top + span / 2)
+                return
+            }
+            let kidsTotal = kids.reduce(CGFloat(0)) { $0 + subtreeHeight($1) }
+                + nodeSpacing * CGFloat(kids.count - 1)
+            var cursor = top + (span - kidsTotal) / 2
+            for child in kids {
+                let height = subtreeHeight(child)
+                place(child, top: cursor)
+                cursor += height + nodeSpacing
+            }
+            targets[id] = CGPoint(x: x, y: top + span / 2)
+        }
 
-                var offset = -CGFloat.pi / 2
-                if k > 1 {
-                    var sumCos: CGFloat = 0
-                    var sumSin: CGFloat = 0
-                    var aligned = 0
-                    for (i, id) in nodes.enumerated() {
-                        if let p = parent[id], (level[p] ?? -1) == k - 1, let pa = angleFor[p] {
-                            let candidate = pa - step * CGFloat(i)
-                            sumCos += cos(candidate)
-                            sumSin += sin(candidate)
-                            aligned += 1
-                        }
-                    }
-                    if aligned > 0, hypot(sumCos, sumSin) > 1e-6 {
-                        offset = atan2(sumSin, sumCos)
-                    }
-                }
-
-                let radius = ringSpacing * CGFloat(k)
-                for (i, id) in nodes.enumerated() {
-                    let angle = offset + step * CGFloat(i)
-                    angleFor[id] = angle
-                    targets[id] = CGPoint(
-                        x: center.x + radius * cos(angle),
-                        y: center.y + radius * sin(angle)
-                    )
-                }
+        for branches in [rightBranches, leftBranches] where !branches.isEmpty {
+            let total = branches.reduce(CGFloat(0)) { $0 + subtreeHeight($1) }
+                + nodeSpacing * CGFloat(branches.count - 1)
+            var cursor = center.y - total / 2
+            for branch in branches {
+                let height = subtreeHeight(branch)
+                place(branch, top: cursor)
+                cursor += height + nodeSpacing
             }
         }
 

@@ -567,7 +567,7 @@ struct InspectorPanel: View {
                     }
                 }
                 HStack(spacing: 6) {
-                    autoLayoutButton("径向布局", symbol: "circle.grid.cross", help: "思维导图 / 径向布局") {
+                    autoLayoutButton("思维导图", symbol: "circle.grid.cross", help: "思维导图布局（根节点居中，分支向左右展开）") {
                         model.autoLayoutRadial()
                     }
                     autoLayoutButton("自动走线", symbol: "arrow.triangle.turn.up.right.diamond", help: "一键自动走线") {
