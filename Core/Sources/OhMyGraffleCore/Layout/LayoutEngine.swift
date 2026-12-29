@@ -362,43 +362,207 @@ public enum LayoutEngine {
         }
     }
 
-    // MARK: - H3 自动对齐与等距分布
+    // MARK: - H3 网格对齐（按文字决定单个形状宽高 + 均匀铺满所选区域）
 
-    /// H3 自动对齐与等距分布（针对选中形状）。
-    public static func autoArrange(document: inout OmniDocument, shapeIDs: Set<UUID>) {
+    /// 网格对齐：
+    /// 1. 结合所选元素最左上 / 最右下的坐标得到整体区域（保持不动）；
+    /// 2. 按文字显示为每个形状计算合适宽高：
+    ///    - 文字不超过 6 个字：单行显示，拉宽到文字不换行；
+    ///    - 文字超过 6 个字：宽高按正好两行（只换一行）计算；
+    /// 3. 按数量组成接近正方形的网格（列数 = ceil(sqrt(n))），
+    ///    以列/行轨道最大尺寸为基准，把多余空间平均分配到列间距 / 行间距，铺满整体区域。
+    public static func gridAlign(
+        document: inout OmniDocument,
+        shapeIDs: Set<UUID>
+    ) {
         let selected = document.allShapes().filter { shapeIDs.contains($0.id) }
         guard selected.count >= 2 else { return }
 
-        // Sort by current minX; ties keep document order.
-        let sorted = selected.enumerated().sorted { a, b in
-            let ax = a.element.frame.minX
-            let bx = b.element.frame.minX
-            if ax != bx { return ax < bx }
-            return a.offset < b.offset
-        }.map(\.element)
+        // 1. 原始整体区域（最左上 / 最右下坐标）。
+        var minX = CGFloat.greatestFiniteMagnitude
+        var minY = CGFloat.greatestFiniteMagnitude
+        var maxX = -CGFloat.greatestFiniteMagnitude
+        var maxY = -CGFloat.greatestFiniteMagnitude
+        for shape in selected {
+            let f = shape.frame.standardized
+            minX = min(minX, f.minX)
+            minY = min(minY, f.minY)
+            maxX = max(maxX, f.maxX)
+            maxY = max(maxY, f.maxY)
+        }
+        let region = CGRect(x: minX, y: minY, width: max(1, maxX - minX), height: max(1, maxY - minY))
 
-        // Align all minY to the topmost (smallest minY) shape.
-        let topY = selected.map(\.frame.minY).min() ?? 0
-
-        // Equal gaps between adjacent shapes, preserving the outer span
-        // (first shape's left edge and last shape's right edge stay put).
-        let outerMinX = sorted[0].frame.minX
-        let outerMaxX = sorted[sorted.count - 1].frame.maxX
-        let totalWidth = sorted.reduce(CGFloat(0)) { $0 + $1.frame.width }
-        let gap = (outerMaxX - outerMinX - totalWidth) / CGFloat(sorted.count - 1)
-
-        var origins: [UUID: CGPoint] = [:]
-        var x = outerMinX
-        for (i, shape) in sorted.enumerated() {
-            if i > 0 {
-                x += sorted[i - 1].frame.width + gap
+        // 2. 每个形状按文字计算目标尺寸（图片 / 泳道 / 无文字形状保持原尺寸）。
+        var targetSizes: [UUID: CGSize] = [:]
+        for shape in selected {
+            if let size = gridAlignedSize(for: shape) {
+                targetSizes[shape.id] = size
+            } else {
+                targetSizes[shape.id] = shape.frame.standardized.size
             }
-            origins[shape.id] = CGPoint(x: x, y: topY)
         }
 
-        for shape in sorted {
-            guard let origin = origins[shape.id] else { continue }
-            document.updateShape(id: shape.id) { $0.frame.origin = origin }
+        // 3. 阅读顺序：先按当前所在行（Y 聚类），行内按 X 排序。
+        let ordered = gridReadingOrder(selected)
+
+        // 4. 网格行列数：接近正方形。
+        let count = ordered.count
+        let cols = max(1, Int(ceil(sqrt(Double(count)))))
+        let rows = Int(ceil(Double(count) / Double(cols)))
+
+        // 5. 列轨道宽度 / 行轨道高度取该列/行内最大形状尺寸。
+        var colWidths = [CGFloat](repeating: 0, count: cols)
+        var rowHeights = [CGFloat](repeating: 0, count: rows)
+        for (index, shape) in ordered.enumerated() {
+            let size = targetSizes[shape.id] ?? shape.frame.standardized.size
+            let r = index / cols
+            let c = index % cols
+            colWidths[c] = max(colWidths[c], size.width)
+            rowHeights[r] = max(rowHeights[r], size.height)
+        }
+        let totalWidth = colWidths.reduce(0, +)
+        let totalHeight = rowHeights.reduce(0, +)
+
+        // 6. 把区域内的剩余空间平均分配到列/行间距（不放大形状本身）。
+        var colX = [CGFloat](repeating: region.minX, count: cols)
+        if cols > 1 {
+            let gapX = max(0, (region.width - totalWidth) / CGFloat(cols - 1))
+            var x = region.minX
+            for c in 0..<cols {
+                colX[c] = x
+                x += colWidths[c] + gapX
+            }
+        } else {
+            colX[0] = region.midX - totalWidth / 2
+        }
+
+        var rowY = [CGFloat](repeating: region.minY, count: rows)
+        if rows > 1 {
+            let gapY = max(0, (region.height - totalHeight) / CGFloat(rows - 1))
+            var y = region.minY
+            for r in 0..<rows {
+                rowY[r] = y
+                y += rowHeights[r] + gapY
+            }
+        } else {
+            rowY[0] = region.midY - totalHeight / 2
+        }
+
+        // 7. 写入新尺寸与新坐标（在各自轨道内居中）。
+        for (index, shape) in ordered.enumerated() {
+            let size = targetSizes[shape.id] ?? shape.frame.standardized.size
+            let r = index / cols
+            let c = index % cols
+            let origin = CGPoint(
+                x: colX[c] + (colWidths[c] - size.width) / 2,
+                y: rowY[r] + (rowHeights[r] - size.height) / 2
+            )
+            document.updateShape(id: shape.id) { s in
+                s.frame = CGRect(origin: origin, size: size)
+            }
+        }
+    }
+
+    /// 根据文字内容为形状计算网格对齐使用的尺寸；不适用时返回 nil（保持原尺寸）。
+    public static func gridAlignedSize(for shape: ShapeObject) -> CGSize? {
+        switch shape.kind {
+        case .image, .swimlane:
+            return nil
+        case .rectangle, .roundedRectangle, .diamond, .textBlock:
+            break
+        }
+        let trimmed = shape.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+
+        let style = shape.textStyle
+        let single = DocumentRenderer.textSize(for: shape.text, style: style, maxWidth: nil)
+        guard single.width > 0, single.height > 0 else { return nil }
+
+        let horizontalPadding: CGFloat = 24
+        let verticalPadding: CGFloat = 16
+        let minimumWidth: CGFloat = 44
+        let minimumHeight: CGFloat = 30
+
+        // 文字少于/等于 6 个字：单行显示，确保不换行。
+        if trimmed.count <= 6 {
+            let width = max(minimumWidth, ceil(single.width + horizontalPadding))
+            let height = max(minimumHeight, ceil(single.height + verticalPadding))
+            return CGSize(width: width, height: height)
+        }
+
+        // 文字多于 6 个字：宽高按正好两行（只换一行）计算。
+        let singleLineHeight = single.height
+        let maxTwoLineHeight = singleLineHeight * 2 + 1
+
+        func measuredHeight(forShapeWidth width: CGFloat) -> CGFloat {
+            // 渲染器绘制文字时左右各留 4pt，这里按可用的文字宽度测量。
+            let available = max(1, width - 8)
+            return DocumentRenderer.textSize(for: shape.text, style: style, maxWidth: available).height
+        }
+
+        var width = max(minimumWidth, ceil(single.width / 2 + horizontalPadding))
+        var height = measuredHeight(forShapeWidth: width)
+
+        // 超过两行 → 加宽直到不超过两行。
+        var growAttempts = 0
+        while height > maxTwoLineHeight && growAttempts < 16 {
+            width += max(4, ceil(width * 0.12))
+            height = measuredHeight(forShapeWidth: width)
+            growAttempts += 1
+        }
+
+        // 已经变成单行 → 适当收窄，让它换一行成为两行。
+        var shrinkAttempts = 0
+        while height <= singleLineHeight + 0.5 && width > minimumWidth && shrinkAttempts < 10 {
+            let candidate = max(minimumWidth, width - max(4, ceil(width * 0.08)))
+            if candidate >= width { break }
+            let candidateHeight = measuredHeight(forShapeWidth: candidate)
+            width = candidate
+            height = candidateHeight
+            if candidateHeight > singleLineHeight + 0.5 { break }
+            shrinkAttempts += 1
+        }
+
+        let finalHeight = max(minimumHeight, ceil(height + verticalPadding))
+        return CGSize(width: max(minimumWidth, ceil(width)), height: finalHeight)
+    }
+
+    /// 网格对齐时的阅读顺序：按当前 Y 坐标聚类成行，行内按 X 排序。
+    private static func gridReadingOrder(_ shapes: [ShapeObject]) -> [ShapeObject] {
+        let indexed = shapes.enumerated().map { (index: $0.offset, shape: $0.element) }
+        let avgHeight = shapes.reduce(CGFloat(0)) { $0 + $1.frame.standardized.height } / CGFloat(max(shapes.count, 1))
+        let tolerance = max(24, avgHeight * 0.6)
+
+        let sortedByY = indexed.sorted { a, b in
+            let ay = a.shape.frame.standardized.midY
+            let by = b.shape.frame.standardized.midY
+            if ay != by { return ay < by }
+            let ax = a.shape.frame.standardized.minX
+            let bx = b.shape.frame.standardized.minX
+            if ax != bx { return ax < bx }
+            return a.index < b.index
+        }
+
+        var rows: [[(index: Int, shape: ShapeObject)]] = []
+        var rowCenterY: [CGFloat] = []
+        for item in sortedByY {
+            let y = item.shape.frame.standardized.midY
+            if let lastCenter = rowCenterY.last, abs(y - lastCenter) <= tolerance {
+                rows[rows.count - 1].append(item)
+                rowCenterY[rowCenterY.count - 1] = (lastCenter * CGFloat(rows[rows.count - 1].count - 1) + y) / CGFloat(rows[rows.count - 1].count)
+            } else {
+                rows.append([item])
+                rowCenterY.append(y)
+            }
+        }
+
+        return rows.flatMap { row in
+            row.sorted { a, b in
+                let ax = a.shape.frame.standardized.minX
+                let bx = b.shape.frame.standardized.minX
+                if ax != bx { return ax < bx }
+                return a.index < b.index
+            }.map(\.shape)
         }
     }
 

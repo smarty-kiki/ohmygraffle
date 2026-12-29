@@ -611,55 +611,89 @@ final class LayoutTests: XCTestCase {
         XCTAssertEqual(doc.connector(withID: second)?.routing, .orthogonalManual(waypoints: [CGPoint(x: 30, y: 30)]))
     }
 
-    // MARK: - H3 autoArrange
+    // MARK: - H3 网格对齐
 
-    func testAutoArrangeAlignsTopAndEqualizesGaps() {
-        let s1 = makeShape(id: UUID(), x: 0, y: 50, w: 60, h: 40)
-        let s2 = makeShape(id: UUID(), x: 100, y: 10, w: 140, h: 40)
-        let s3 = makeShape(id: UUID(), x: 300, y: 80, w: 80, h: 40)
-        let s4 = makeShape(id: UUID(), x: 500, y: 20, w: 100, h: 40)
-        // Scramble document order to verify sorting is by current minX.
-        var doc = makeDocument([s3, s1, s4, s2])
+    func testGridAlignSizesByTextAndFillsRegionAsGrid() {
+        let style = TextStyle()
+        let text = "方块"
+        let short1 = ShapeObject(kind: .rectangle, frame: CGRect(x: 0, y: 0, width: 50, height: 30), text: text, textStyle: style)
+        let short2 = ShapeObject(kind: .rectangle, frame: CGRect(x: 320, y: 20, width: 50, height: 30), text: text, textStyle: style)
+        let short3 = ShapeObject(kind: .rectangle, frame: CGRect(x: 10, y: 220, width: 50, height: 30), text: text, textStyle: style)
+        let short4 = ShapeObject(kind: .rectangle, frame: CGRect(x: 300, y: 210, width: 50, height: 30), text: text, textStyle: style)
+        // 原区域为 (0,0) – (370,250)。
+        var doc = makeDocument([short1, short2, short3, short4])
 
-        LayoutEngine.autoArrange(document: &doc, shapeIDs: [s1.id, s2.id, s3.id, s4.id])
+        LayoutEngine.gridAlign(document: &doc, shapeIDs: [short1.id, short2.id, short3.id, short4.id])
 
-        let a1 = doc.shape(withID: s1.id)!
-        let a2 = doc.shape(withID: s2.id)!
-        let a3 = doc.shape(withID: s3.id)!
-        let a4 = doc.shape(withID: s4.id)!
+        let a1 = doc.shape(withID: short1.id)!
+        let a2 = doc.shape(withID: short2.id)!
+        let a3 = doc.shape(withID: short3.id)!
+        let a4 = doc.shape(withID: short4.id)!
 
-        // All aligned to the topmost minY (10).
-        for shape in [a1, a2, a3, a4] {
-            XCTAssertEqual(shape.frame.minY, 10, accuracy: 0.5)
+        // 所有形状按文字得到相同的推荐尺寸，且保持原文字单行不换行。
+        let size = a1.frame.size
+        for s in [a2, a3, a4] {
+            XCTAssertEqual(s.frame.size.width, size.width, accuracy: 0.5)
+            XCTAssertEqual(s.frame.size.height, size.height, accuracy: 0.5)
         }
-        // Horizontal order preserved (by original minX).
-        XCTAssertLessThan(a1.frame.minX, a2.frame.minX)
-        XCTAssertLessThan(a2.frame.minX, a3.frame.minX)
-        XCTAssertLessThan(a3.frame.minX, a4.frame.minX)
+        let single = DocumentRenderer.textSize(for: text, style: style, maxWidth: nil)
+        let measured = DocumentRenderer.textSize(for: text, style: style, maxWidth: size.width - 8)
+        XCTAssertLessThanOrEqual(measured.height, single.height * 1.5, "short text must stay on one line")
+        XCTAssertGreaterThanOrEqual(size.width - 8, single.width)
+        // 不是把形状放大去填满区域，而是保留文字所需尺寸。
+        XCTAssertLessThan(size.width, 370 / 2)
+        XCTAssertLessThan(size.height, 250 / 2)
 
-        // Outer span preserved: first left edge and last right edge stay put.
-        XCTAssertEqual(a1.frame.minX, 0, accuracy: 0.5)
-        XCTAssertEqual(a4.frame.maxX, 600, accuracy: 0.5)
+        // 4 个形状 → 2×2 网格，按原阅读顺序填充（左上、右上、左下、右下）。
+        XCTAssertEqual(a1.frame.origin.x, 0, accuracy: 0.5)
+        XCTAssertEqual(a1.frame.origin.y, 0, accuracy: 0.5)
+        XCTAssertEqual(a2.frame.origin.x, 370 - size.width, accuracy: 0.5)
+        XCTAssertEqual(a2.frame.origin.y, 0, accuracy: 0.5)
+        XCTAssertEqual(a3.frame.origin.x, 0, accuracy: 0.5)
+        XCTAssertEqual(a3.frame.origin.y, 250 - size.height, accuracy: 0.5)
+        XCTAssertEqual(a4.frame.origin.x, 370 - size.width, accuracy: 0.5)
+        XCTAssertEqual(a4.frame.origin.y, 250 - size.height, accuracy: 0.5)
 
-        // Widths unchanged.
-        XCTAssertEqual(a1.frame.width, 60, accuracy: 0.001)
-        XCTAssertEqual(a2.frame.width, 140, accuracy: 0.001)
-        XCTAssertEqual(a3.frame.width, 80, accuracy: 0.001)
-        XCTAssertEqual(a4.frame.width, 100, accuracy: 0.001)
-
-        // Gaps between adjacent shapes are equal: (600 - 0 - 380) / 3 = 220/3.
-        let g1 = a2.frame.minX - a1.frame.maxX
-        let g2 = a3.frame.minX - a2.frame.maxX
-        let g3 = a4.frame.minX - a3.frame.maxX
-        XCTAssertEqual(g1, g2, accuracy: 0.5)
-        XCTAssertEqual(g2, g3, accuracy: 0.5)
-        XCTAssertEqual(g1, 220.0 / 3.0, accuracy: 0.5)
+        // 间距由区域剩余空间平均得到，横向与纵向分别相等。
+        let gapX = a2.frame.minX - a1.frame.maxX
+        let gapY = a3.frame.minY - a1.frame.maxY
+        XCTAssertEqual(gapX, 370 - size.width * 2, accuracy: 0.5)
+        XCTAssertEqual(gapY, 250 - size.height * 2, accuracy: 0.5)
+        XCTAssertGreaterThan(gapX, 0)
+        XCTAssertGreaterThan(gapY, 0)
+        assertNoOverlaps(doc, [short1.id, short2.id, short3.id, short4.id])
     }
 
-    func testAutoArrangeNoOpForSingleShape() {
+    func testGridAlignLongTextWrapsToExactlyTwoLines() {
+        let style = TextStyle()
+        let longText = "这是一段超过七个字的长文字"
+        XCTAssertGreaterThan(longText.count, 6)
+        let a = ShapeObject(kind: .rectangle, frame: CGRect(x: 0, y: 0, width: 50, height: 30), text: longText, textStyle: style)
+        let b = ShapeObject(kind: .rectangle, frame: CGRect(x: 200, y: 120, width: 50, height: 30), text: "短", textStyle: style)
+        var doc = makeDocument([a, b])
+
+        LayoutEngine.gridAlign(document: &doc, shapeIDs: [a.id, b.id])
+        let sa = doc.shape(withID: a.id)!
+        let sb = doc.shape(withID: b.id)!
+
+        let single = DocumentRenderer.textSize(for: longText, style: style, maxWidth: nil)
+        let measured = DocumentRenderer.textSize(for: longText, style: style, maxWidth: sa.frame.width - 8)
+        XCTAssertGreaterThan(measured.height, single.height * 1.3, "long text should wrap")
+        XCTAssertLessThanOrEqual(measured.height, single.height * 2 + 1, "long text should wrap to at most two lines")
+        XCTAssertGreaterThan(sa.frame.height, measured.height, "height should include padding")
+        XCTAssertLessThan(sa.frame.width, single.width, "long text shape should be narrower than a single line")
+        XCTAssertGreaterThan(sa.frame.width, 44)
+
+        // Short one-character text stays on a single line.
+        let shortSingle = DocumentRenderer.textSize(for: "短", style: style, maxWidth: nil)
+        let shortMeasured = DocumentRenderer.textSize(for: "短", style: style, maxWidth: sb.frame.width - 8)
+        XCTAssertLessThanOrEqual(shortMeasured.height, shortSingle.height * 1.5)
+    }
+
+    func testGridAlignNoOpForSingleShape() {
         let s = makeShape(id: UUID(), x: 42, y: 17)
         var doc = makeDocument([s])
-        LayoutEngine.autoArrange(document: &doc, shapeIDs: [s.id])
+        LayoutEngine.gridAlign(document: &doc, shapeIDs: [s.id])
         XCTAssertEqual(doc.shape(withID: s.id)!.frame, s.frame)
     }
 }

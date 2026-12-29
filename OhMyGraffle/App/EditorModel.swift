@@ -851,12 +851,12 @@ final class EditorModel {
         }
     }
 
-    /// H3 自动对齐与等距分布。
-    func autoArrangeSelection() {
+    /// H3 网格对齐：按文字调整单个形状宽高，并把所选区域平均铺满为整齐网格。
+    func gridAlignSelection() {
         let shapes = selectedShapeIDSet()
         guard shapes.count >= 2 else { return }
-        perform("auto-arrange") { doc in
-            LayoutEngine.autoArrange(document: &doc, shapeIDs: shapes)
+        perform("grid-align") { doc in
+            LayoutEngine.gridAlign(document: &doc, shapeIDs: shapes)
         }
     }
 
