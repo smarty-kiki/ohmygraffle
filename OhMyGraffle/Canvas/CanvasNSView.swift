@@ -76,7 +76,7 @@ final class CanvasNSView: NSView {
         case editText(UUID)
         case editLabel(UUID, ConnectorLabelPosition)
         case deleteLabel(UUID, ConnectorLabelPosition)
-        case duplicate, copy, cut, delete
+        case copy, cut, delete
         case group, ungroup
         case paste, selectAll, zoomToFit
     }
@@ -1550,7 +1550,6 @@ final class CanvasNSView: NSView {
                 }
             }
             separator()
-            add("复制克隆", .duplicate)
             addWithShortcut("复制", command: .copy, .copy)
             addWithShortcut("剪切", command: .cut, .cut)
             addWithShortcut("删除", command: .delete, .delete)
@@ -1579,8 +1578,6 @@ final class CanvasNSView: NSView {
         case .deleteLabel(let id, let position):
             model.selection = [id]
             model.removeConnectorLabel(at: position)
-        case .duplicate:
-            model.duplicateSelection()
         case .copy:
             model.copySelection()
         case .cut:
