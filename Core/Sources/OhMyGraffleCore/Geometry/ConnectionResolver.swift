@@ -153,6 +153,19 @@ public enum ConnectionResolver {
         return result
     }
 
+    /// E7: 把连接线上的任意点击位置归入三段之一（按折线弧长三等分）：
+    /// 起点段 → `.nearStart`，中段 → `.middle`，终点段 → `.nearEnd`。
+    public static func labelPosition(for point: CGPoint, on resolved: ResolvedConnector) -> ConnectorLabelPosition {
+        let total = resolved.polylineLength
+        guard total > 0.001, let nearest = PolylineMath.nearestPoint(on: resolved.points, to: point) else {
+            return .middle
+        }
+        let ratio = nearest.distanceAlong / total
+        if ratio < 1.0 / 3.0 { return .nearStart }
+        if ratio > 2.0 / 3.0 { return .nearEnd }
+        return .middle
+    }
+
     /// E7: the label anchor point along a resolved connector for one of the three formal positions.
     public static func labelAnchor(for resolved: ResolvedConnector, position: ConnectorLabelPosition) -> CGPoint {
         let total = resolved.polylineLength

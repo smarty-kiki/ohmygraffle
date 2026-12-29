@@ -573,39 +573,77 @@ struct InspectorPanel: View {
         )
         .font(.footnote)
 
-        HStack(spacing: 6) {
-            Text("水平").font(.caption).foregroundStyle(.secondary)
-            Picker(
-                "",
-                selection: Binding(
-                    get: { shape.textStyle.horizontalAlignment },
-                    set: { model.setTextHorizontalAlignment($0) }
-                )
-            ) {
-                Image(systemName: "text.alignleft").tag(TextHorizontalAlignment.left)
-                Image(systemName: "text.aligncenter").tag(TextHorizontalAlignment.center)
-                Image(systemName: "text.alignright").tag(TextHorizontalAlignment.right)
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-        }
+        textAlignmentGrid(shape)
+    }
 
-        HStack(spacing: 6) {
-            Text("垂直").font(.caption).foregroundStyle(.secondary)
-            Picker(
-                "",
-                selection: Binding(
-                    get: { shape.textStyle.verticalAlignment },
-                    set: { model.setTextVerticalAlignment($0) }
-                )
-            ) {
-                Text("上").tag(TextVerticalAlignment.top)
-                Text("中").tag(TextVerticalAlignment.middle)
-                Text("下").tag(TextVerticalAlignment.bottom)
+    /// 文字对齐：九宫格（左上 → 右下），同时对应水平 + 垂直对齐。
+    @ViewBuilder
+    private func textAlignmentGrid(_ shape: ShapeObject) -> some View {
+        let anchors: [(h: TextHorizontalAlignment, v: TextVerticalAlignment, title: String)] = [
+            (.left, .top, "左上"), (.center, .top, "上中"), (.right, .top, "右上"),
+            (.left, .middle, "左中"), (.center, .middle, "中"), (.right, .middle, "右中"),
+            (.left, .bottom, "左下"), (.center, .bottom, "下中"), (.right, .bottom, "右下")
+        ]
+        HStack(alignment: .top, spacing: 12) {
+            Text("对齐")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .padding(.top, 5)
+            VStack(alignment: .leading, spacing: 4) {
+                ForEach(0..<3, id: \.self) { row in
+                    HStack(spacing: 4) {
+                        ForEach(0..<3, id: \.self) { column in
+                            let anchor = anchors[row * 3 + column]
+                            let selected = shape.textStyle.horizontalAlignment == anchor.h
+                                && shape.textStyle.verticalAlignment == anchor.v
+                            Button {
+                                model.setTextHorizontalAlignment(anchor.h)
+                                model.setTextVerticalAlignment(anchor.v)
+                            } label: {
+                                ZStack(alignment: alignment(h: anchor.h, v: anchor.v)) {
+                                    RoundedRectangle(cornerRadius: 4)
+                                        .stroke(Color.primary.opacity(0.25), lineWidth: 1)
+                                        .frame(width: 22, height: 16)
+                                    RoundedRectangle(cornerRadius: 1.5)
+                                        .fill(selected ? Color.accentColor : Color.secondary.opacity(0.85))
+                                        .frame(width: 8, height: 3)
+                                        .padding(3)
+                                }
+                                .frame(width: 32, height: 26)
+                                .background(
+                                    selected ? Color.accentColor.opacity(0.16) : Color.clear,
+                                    in: RoundedRectangle(cornerRadius: 6)
+                                )
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 6)
+                                        .stroke(selected ? Color.accentColor.opacity(0.55) : Color.clear, lineWidth: 1)
+                                )
+                            }
+                            .buttonStyle(.plain)
+                            .help(anchor.title)
+                            .accessibilityLabel(anchor.title)
+                            .accessibilityAddTraits(selected ? .isSelected : [])
+                        }
+                    }
+                }
             }
-            .pickerStyle(.segmented)
-            .labelsHidden()
         }
+    }
+
+    private func alignment(h: TextHorizontalAlignment, v: TextVerticalAlignment) -> Alignment {
+        let horizontal: HorizontalAlignment
+        switch h {
+        case .left: horizontal = .leading
+        case .center: horizontal = .center
+        case .right: horizontal = .trailing
+        }
+        let vertical: VerticalAlignment
+        switch v {
+        case .top: vertical = .top
+        case .middle: vertical = .center
+        case .bottom: vertical = .bottom
+        }
+        return Alignment(horizontal: horizontal, vertical: vertical)
     }
 
     // MARK: J4 – connector
@@ -743,45 +781,60 @@ struct InspectorPanel: View {
             }
         }
 
-        actionSection("添加或编辑文字标签", symbol: "tag", hint: "设置标签文字与显示位置") {
-            if let label = connector.label {
-                TextField(
-                    "标签文字",
-                    text: Binding(
-                        get: { model.document.connector(withID: connector.id)?.label?.text ?? label.text },
-                        set: { v in model.setConnectorLabelText(v) }
-                    )
-                )
-                .textFieldStyle(.roundedBorder)
-                .font(.footnote)
+        actionSection("添加或编辑文字标签", symbol: "tag", hint: "点击线条的起点、正中、终点三段可添加标签；再次点击标签可编辑，清空文字即可删除") {
+            let liveConnector = model.document.connector(withID: connector.id) ?? connector
+            let existing = ConnectorLabelPosition.orderedCases.filter { liveConnector.label(at: $0) != nil }
+            let missing = ConnectorLabelPosition.orderedCases.filter { liveConnector.label(at: $0) == nil }
 
-                Picker(
-                    "位置",
-                    selection: Binding(
-                        get: { label.position },
-                        set: { model.setConnectorLabelPosition($0) }
-                    )
-                ) {
-                    Text("起点附近").tag(ConnectorLabelPosition.nearStart)
-                    Text("正中").tag(ConnectorLabelPosition.middle)
-                    Text("终点附近").tag(ConnectorLabelPosition.nearEnd)
-                }
-                .pickerStyle(.segmented)
-                .font(.footnote)
+            if existing.isEmpty {
+                Text("还没有标签。点击连接线的三段，或使用下方按钮添加。")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
 
-                Button(role: .destructive) {
-                    model.removeConnectorLabel()
-                } label: {
-                    Label("删除标签", systemImage: "tag.slash")
+            ForEach(existing, id: \.self) { position in
+                if let label = liveConnector.label(at: position) {
+                    HStack(alignment: .center, spacing: 8) {
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(position.title)
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                            Text(label.text)
+                                .font(.footnote)
+                                .lineLimit(2)
+                        }
+                        Spacer(minLength: 8)
+                        Button("编辑") {
+                            model.beginLabelEditing(connectorID: liveConnector.id, position: position)
+                        }
+                        .font(.caption)
+                        Button(role: .destructive) {
+                            model.removeConnectorLabel(at: position)
+                        } label: {
+                            Image(systemName: "trash")
+                                .font(.caption)
+                        }
+                        .buttonStyle(.borderless)
+                        .help("删除该标签")
+                    }
+                    .padding(.vertical, 2)
                 }
-                .font(.footnote)
-            } else {
-                Button {
-                    model.addConnectorLabel()
-                } label: {
-                    Label("添加文字标签", systemImage: "tag")
+            }
+
+            if !missing.isEmpty {
+                HStack(spacing: 6) {
+                    ForEach(missing, id: \.self) { position in
+                        Button {
+                            model.beginLabelEditing(connectorID: liveConnector.id, position: position)
+                        } label: {
+                            Label("添加\(position.shortTitle)", systemImage: "plus")
+                                .font(.caption)
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                    }
                 }
-                .font(.footnote)
             }
         }
 
@@ -977,19 +1030,6 @@ struct PaletteSection: View {
             }
 
             HStack(spacing: 6) {
-                Button {
-                    model.copyStyle()
-                } label: {
-                    Label("复制样式", systemImage: "paintbrush")
-                }
-                .font(.caption)
-                Button {
-                    model.pasteStyle()
-                } label: {
-                    Label("粘贴样式", systemImage: "paintbrush.pointed")
-                }
-                .font(.caption)
-                .disabled(!model.canPasteStyle)
                 Button {
                     model.beginEyedropper()
                 } label: {

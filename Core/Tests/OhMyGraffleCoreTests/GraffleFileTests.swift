@@ -75,7 +75,7 @@ final class GraffleFileTests: XCTestCase {
         XCTAssertEqual(lines.count, 2)
 
         // Rect with text, fill, stroke, dash pattern and magnets for attached connector.
-        let rect = try XCTUnwrap(shapes.first { ($0["Shape"] as? String) == nil && $0["Text"] != nil })
+        let rect = try XCTUnwrap(shapes.first { ($0["Shape"] as? String) == nil && ($0["Bounds"] as? String) == "{{100, 80}, {140, 60}}" })
         XCTAssertNotNil(rect["Bounds"] as? String)
         let style = try XCTUnwrap(rect["Style"] as? [String: Any])
         XCTAssertNotNil((style["fill"] as? [String: Any])?["Color"])
@@ -238,5 +238,65 @@ final class GraffleFileTests: XCTestCase {
             XCTAssertNotNil(doc.shape(withID: connector.source.objectID))
             XCTAssertNotNil(doc.shape(withID: connector.target.objectID))
         }
+    }
+
+    // MARK: - Multiple connector labels (three formal positions)
+
+    func testConnectorSupportsThreeIndependentLabels() throws {
+        let s1 = ShapeObject(kind: .rectangle, frame: CGRect(x: 0, y: 0, width: 100, height: 60), text: "A")
+        let s2 = ShapeObject(kind: .rectangle, frame: CGRect(x: 300, y: 0, width: 100, height: 60), text: "B")
+        var connector = ConnectorObject(
+            source: ConnectorEndpoint(objectID: s1.id, side: .right),
+            target: ConnectorEndpoint(objectID: s2.id, side: .left),
+            routing: .orthogonalManual(waypoints: []),
+            style: .default
+        )
+        connector.setLabel(ConnectorLabel(text: "起点标签", position: .nearStart), at: .nearStart)
+        connector.setLabel(ConnectorLabel(text: "正中标签", position: .middle), at: .middle)
+        connector.setLabel(ConnectorLabel(text: "终点标签", position: .nearEnd), at: .nearEnd)
+        XCTAssertEqual(connector.labels.map(\.position), [.nearStart, .middle, .nearEnd])
+        XCTAssertEqual(connector.labels.map(\.text), ["起点标签", "正中标签", "终点标签"])
+
+        // Removing one position keeps the other two.
+        var partial = connector
+        partial.setLabel(nil, at: .middle)
+        XCTAssertEqual(partial.labels.map(\.text), ["起点标签", "终点标签"])
+        XCTAssertNil(partial.label(at: .middle))
+
+        let doc = OmniDocument(canvas: Canvas(layers: [.layer(name: "图层 1", objects: [.shape(s1), .shape(s2), .connector(connector)])]))
+        let data = try OmnidraftFile.encode(doc)
+        let decoded = try OmnidraftFile.decode(data)
+        XCTAssertEqual(decoded, doc)
+        XCTAssertEqual(decoded.allConnectors().first?.labels.count, 3)
+
+        // Search finds each label independently, in canonical position order.
+        let hits = DocumentSearch.search("标签", in: doc).filter(\.isConnectorLabel)
+        XCTAssertEqual(hits.map(\.matchedText), ["起点标签", "正中标签", "终点标签"])
+
+        // Click position → nearest of the three thirds of the polyline.
+        let resolved = try XCTUnwrap(ConnectionResolver.resolve(document: doc)[connector.id])
+        let total = resolved.polylineLength
+        XCTAssertEqual(ConnectionResolver.labelPosition(for: PolylineMath.pointAlong(resolved.points, distance: total * 0.1), on: resolved), .nearStart)
+        XCTAssertEqual(ConnectionResolver.labelPosition(for: PolylineMath.pointAlong(resolved.points, distance: total * 0.5), on: resolved), .middle)
+        XCTAssertEqual(ConnectionResolver.labelPosition(for: PolylineMath.pointAlong(resolved.points, distance: total * 0.9), on: resolved), .nearEnd)
+
+        // Content bounds include all three label plates.
+        let bounds = try XCTUnwrap(DocumentRenderer.contentBounds(document: doc))
+        for position in ConnectorLabelPosition.orderedCases {
+            let label = try XCTUnwrap(connector.label(at: position))
+            let anchor = ConnectionResolver.labelAnchor(for: resolved, position: position)
+            let plate = DocumentRenderer.labelBounds(for: label, anchor: anchor)
+            XCTAssertTrue(bounds.contains(CGPoint(x: plate.midX, y: plate.midY)), "bounds should include \(position)")
+        }
+
+        // Legacy single-label payload (`label` key) still decodes.
+        let encoded = try JSONEncoder().encode(connector)
+        var object = try XCTUnwrap(JSONSerialization.jsonObject(with: encoded) as? [String: Any])
+        let labelObjects = try XCTUnwrap(object["labels"] as? [[String: Any]])
+        object["label"] = labelObjects[1]
+        object.removeValue(forKey: "labels")
+        let legacyData = try JSONSerialization.data(withJSONObject: object)
+        let legacy = try JSONDecoder().decode(ConnectorObject.self, from: legacyData)
+        XCTAssertEqual(legacy.labels.map(\.text), ["正中标签"])
     }
 }

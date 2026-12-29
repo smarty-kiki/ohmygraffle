@@ -40,10 +40,9 @@ public enum DocumentSearch {
             }
         }
 
-        // 2) Connector labels, in document order.
+        // 2) Connector labels (each of the three positions independently), in document order.
         let matching = document.allConnectors().filter { connector in
-            guard let label = connector.label else { return false }
-            return label.text.range(of: q, options: options) != nil
+            connector.labels.contains { $0.text.range(of: q, options: options) != nil }
         }
         guard !matching.isEmpty else { return hits }
 
@@ -51,16 +50,17 @@ public enum DocumentSearch {
         let computed: [UUID: ResolvedConnector]? = needsResolve ? ConnectionResolver.resolve(document: document) : nil
 
         for connector in matching {
-            guard let label = connector.label else { continue }
             let resolvedConnector = resolved?[connector.id] ?? computed?[connector.id]
-            let anchor = anchorPoint(for: connector, label: label, resolved: resolvedConnector, in: document)
-            let rect = labelAnchorRect(at: anchor, text: label.text, fontSize: CGFloat(label.textStyle.fontSize))
-            hits.append(SearchHit(
-                objectID: connector.id,
-                matchedText: label.text,
-                isConnectorLabel: true,
-                anchorRect: rect
-            ))
+            for label in connector.labels where label.text.range(of: q, options: options) != nil {
+                let anchor = anchorPoint(for: connector, label: label, resolved: resolvedConnector, in: document)
+                let rect = labelAnchorRect(at: anchor, text: label.text, fontSize: CGFloat(label.textStyle.fontSize))
+                hits.append(SearchHit(
+                    objectID: connector.id,
+                    matchedText: label.text,
+                    isConnectorLabel: true,
+                    anchorRect: rect
+                ))
+            }
         }
 
         return hits

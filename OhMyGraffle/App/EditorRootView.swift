@@ -352,7 +352,7 @@ struct TextEditOverlay: View {
     private var title: String {
         switch target {
         case .shape: return "编辑文字"
-        case .connectorLabel: return "编辑连接线文字标签"
+        case .connectorLabel(_, let position): return "编辑连接线文字标签（\(position.title)）"
         }
     }
 }

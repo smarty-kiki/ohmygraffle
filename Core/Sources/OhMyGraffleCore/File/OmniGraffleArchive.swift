@@ -480,25 +480,28 @@ enum OmniGraffleArchive {
         // They are topmost, so they go at the front of the front-to-back list.
         var labelShapes: [[String: Any]] = []
         for connector in document.allConnectors() {
-            guard let label = connector.label, !label.text.isEmpty, let resolved = ctx.resolved[connector.id] else { continue }
-            let anchor = ConnectionResolver.labelAnchor(for: resolved, position: label.position)
-            let bounds = DocumentRenderer.labelBounds(for: label, anchor: anchor)
-            let labelID = ctx.nextID
-            ctx.nextID += 1
-            let dict: [String: Any] = [
-                "Class": "ShapedGraphic",
-                "ID": labelID,
-                "Bounds": boundsString(bounds),
-                "Style": [
-                    "fill": ["Draws": "NO"],
-                    "stroke": ["Draws": "NO"],
-                    "shadow": ["Draws": "NO"]
-                ],
-                "Text": textDict(text: label.text, style: label.textStyle),
-                "FontInfo": fontInfoDict(style: label.textStyle)
-            ]
-            graphicsList.append(dict)
+            guard let resolved = ctx.resolved[connector.id] else { continue }
+            for label in connector.labels where !label.text.isEmpty {
+                let anchor = ConnectionResolver.labelAnchor(for: resolved, position: label.position)
+                let bounds = DocumentRenderer.labelBounds(for: label, anchor: anchor)
+                let labelID = ctx.nextID
+                ctx.nextID += 1
+                let dict: [String: Any] = [
+                    "Class": "ShapedGraphic",
+                    "ID": labelID,
+                    "Bounds": boundsString(bounds),
+                    "Style": [
+                        "fill": ["Draws": "NO"],
+                        "stroke": ["Draws": "NO"],
+                        "shadow": ["Draws": "NO"]
+                    ],
+                    "Text": textDict(text: label.text, style: label.textStyle),
+                    "FontInfo": fontInfoDict(style: label.textStyle)
+                ]
+                labelShapes.append(dict)
+            }
         }
+        graphicsList.insert(contentsOf: labelShapes, at: 0)
 
         // Canvas bounds.
         var content = CGRect.null

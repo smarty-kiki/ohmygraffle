@@ -57,6 +57,7 @@ final class CanvasNSView: NSView {
         case waypoint(WaypointRef)
         case shape(UUID)
         case connector(UUID)
+        case connectorLabel(UUID, ConnectorLabelPosition)
         case none
     }
 
@@ -73,9 +74,8 @@ final class CanvasNSView: NSView {
 
     private enum ContextAction {
         case editText(UUID)
-        case addLabel(UUID)
-        case editLabel(UUID)
-        case deleteLabel(UUID)
+        case editLabel(UUID, ConnectorLabelPosition)
+        case deleteLabel(UUID, ConnectorLabelPosition)
         case duplicate, copy, cut, delete
         case copyStyle, pasteStyle
         case group, ungroup
@@ -93,6 +93,8 @@ final class CanvasNSView: NSView {
     /// Shift 点击加选已在 mouseDown 处理：mouseUp 时不再重复切换。
     private var selectionToggledOnMouseDown = false
     private var doubleClickHandled = false
+    /// mouseDown 时该连接线是否是唯一选中元素（用于区分「单选后点击线段加标签」与「首次点击选中」）。
+    private var connectorWasSoleSelectionOnMouseDown = false
     /// 最后一次鼠标点击的画布坐标（粘贴图片/文字时的落点）。
     private var lastClickCanvasPoint: CGPoint?
     private var addToSelection = false
@@ -599,16 +601,17 @@ final class CanvasNSView: NSView {
                 }
             case .connector(let connector):
                 guard let r = resolved[connector.id] else { continue }
-                let tolerance = max(8, 10 / model.zoom)
-                if PolylineMath.distance(from: canvasPoint, toPolyline: r.points) <= tolerance {
-                    return .connector(connector.id)
-                }
-                if let label = connector.label {
+                // 标签优先：点击已有标签进入编辑（先于线段命中）。
+                for label in connector.labels where !label.text.isEmpty {
                     let anchor = ConnectionResolver.labelAnchor(for: r, position: label.position)
                     let lb = DocumentRenderer.labelBounds(for: label, anchor: anchor).expanded(by: 4 / model.zoom)
                     if lb.contains(canvasPoint) {
-                        return .connector(connector.id)
+                        return .connectorLabel(connector.id, label.position)
                     }
+                }
+                let tolerance = max(8, 10 / model.zoom)
+                if PolylineMath.distance(from: canvasPoint, toPolyline: r.points) <= tolerance {
+                    return .connector(connector.id)
                 }
             }
         }
@@ -629,13 +632,13 @@ final class CanvasNSView: NSView {
                 }
             case .connector(let connector):
                 guard let r = resolved[connector.id] else { continue }
-                let tolerance = max(8, 10 / model.zoom)
-                if PolylineMath.distance(from: canvasPoint, toPolyline: r.points) <= tolerance { return .connector(connector.id) }
-                if let label = connector.label {
+                for label in connector.labels where !label.text.isEmpty {
                     let anchor = ConnectionResolver.labelAnchor(for: r, position: label.position)
                     let lb = DocumentRenderer.labelBounds(for: label, anchor: anchor).expanded(by: 4 / model.zoom)
-                    if lb.contains(canvasPoint) { return .connector(connector.id) }
+                    if lb.contains(canvasPoint) { return .connectorLabel(connector.id, label.position) }
                 }
+                let tolerance = max(8, 10 / model.zoom)
+                if PolylineMath.distance(from: canvasPoint, toPolyline: r.points) <= tolerance { return .connector(connector.id) }
             }
         }
         return nil
@@ -713,7 +716,7 @@ final class CanvasNSView: NSView {
             return
         case .shape:
             switch hit(at: vp) {
-            case .shape(let id), .connector(let id):
+            case .shape(let id), .connector(let id), .connectorLabel(let id, _):
                 model.select(id)
             case .none:
                 let size: CGSize
@@ -739,7 +742,20 @@ final class CanvasNSView: NSView {
             case .shape(let id):
                 model.select(id, toggle: addToSelection)
             case .connector(let id):
-                model.select(id, toggle: addToSelection)
+                // 连接线已经单选时：点击线段的起点 / 正中 / 终点三段之一 → 在对应位置添加或编辑标签。
+                if connectorWasSoleSelectionOnMouseDown, !addToSelection,
+                   let connector = model.document.connector(withID: id),
+                   let resolved = model.resolvedConnectors[id] {
+                    let position = ConnectionResolver.labelPosition(for: cp, on: resolved)
+                    model.select(id)
+                    model.beginLabelEditing(connectorID: id, position: position)
+                } else {
+                    model.select(id, toggle: addToSelection)
+                }
+            case .connectorLabel(let id, let position):
+                // 点击已有标签 → 直接进入该位置标签的文字编辑。
+                model.select(id)
+                model.beginLabelEditing(connectorID: id, position: position)
             case .none:
                 if !addToSelection { model.clearSelection() }
             default:
@@ -751,6 +767,7 @@ final class CanvasNSView: NSView {
 
     private func handleDoubleTap(at vp: CGPoint) {
         guard let model else { return }
+        let cp = toCanvas(vp)
         switch hit(at: vp) {
         case .shape(let id):
             if model.document.group(withID: id) != nil {
@@ -758,14 +775,22 @@ final class CanvasNSView: NSView {
             } else if model.document.shape(withID: id) != nil {
                 model.beginTextEditing(shapeID: id)
             }
+        case .connectorLabel(let id, let position):
+            model.beginLabelEditing(connectorID: id, position: position)
         case .connector(let id):
             if let connector = model.document.connector(withID: id), case .orthogonalManual = connector.routing {
                 // E5 加折点：手工正交折线双击添加折点
                 model.select(id)
-                model.addWaypoint(to: id, near: toCanvas(vp))
+                model.addWaypoint(to: id, near: cp)
             } else {
-                // E7 自动优化正交折线：双击编辑/添加文字标签（吸附到三个正式位置）
-                model.beginLabelEditing(connectorID: id)
+                // E7 自动优化正交折线：双击按点击所在的三段位置添加 / 编辑文字标签
+                let position: ConnectorLabelPosition
+                if let resolved = model.resolvedConnectors[id] {
+                    position = ConnectionResolver.labelPosition(for: cp, on: resolved)
+                } else {
+                    position = .middle
+                }
+                model.beginLabelEditing(connectorID: id, position: position)
             }
         case .none:
             model.zoomBy(1.5, anchorViewPoint: vp)
@@ -798,6 +823,10 @@ final class CanvasNSView: NSView {
         duplicatedOnMouseDown = false
         selectionToggledOnMouseDown = false
         addToSelection = event.modifierFlags.contains(.shift)
+        connectorWasSoleSelectionOnMouseDown = false
+        if case .connector(let hitConnectorID) = hit(at: vp) {
+            connectorWasSoleSelectionOnMouseDown = (model.selection == [hitConnectorID])
+        }
         updateReadout(toCanvas(vp))
         if duplicateKeyHeld {
             // 按住 D + 点击：在该位置创建形状（复制选中形状样式，并用连接线连到选中的形状）
@@ -927,6 +956,14 @@ final class CanvasNSView: NSView {
                 let key = "drag-" + ids.map(\.uuidString).sorted().joined(separator: ",")
                 drag = .moveSelection(ids: ids, startCanvas: cp, bbox: bbox, lastDelta: .zero, mergeKey: key)
             case .connector(let id):
+                if addToSelection {
+                    model.select(id, toggle: true)
+                    selectionToggledOnMouseDown = true
+                } else if !model.selection.contains(id) {
+                    model.select(id)
+                }
+                drag = .none
+            case .connectorLabel(let id, _):
                 if addToSelection {
                     model.select(id, toggle: true)
                     selectionToggledOnMouseDown = true
@@ -1363,7 +1400,7 @@ final class CanvasNSView: NSView {
         let vp = convert(event.locationInWindow, from: nil)
         let result = hit(at: vp)
         switch result {
-        case .shape(let id), .connector(let id):
+        case .shape(let id), .connector(let id), .connectorLabel(let id, _):
             if !model.selection.contains(id) {
                 model.select(id)
                 needsDisplay = true
@@ -1396,11 +1433,18 @@ final class CanvasNSView: NSView {
             }
             if let connectorID = model.selection.first(where: { model.document.connector(withID: $0) != nil }) {
                 if let connector = model.document.connector(withID: connectorID) {
-                    if connector.label == nil {
-                        add("添加文字标签", .addLabel(connectorID))
-                    } else {
-                        add("编辑文字标签", .editLabel(connectorID))
-                        add("删除文字标签", .deleteLabel(connectorID))
+                    let ordered = ConnectorLabelPosition.orderedCases
+                    let existing = ordered.filter { connector.label(at: $0) != nil }
+                    for position in existing {
+                        add("编辑\(position.shortTitle)标签", .editLabel(connectorID, position))
+                    }
+                    if case .connectorLabel(_, let hitPosition) = hit,
+                       connector.label(at: hitPosition) != nil {
+                        add("删除\(hitPosition.shortTitle)标签", .deleteLabel(connectorID, hitPosition))
+                    } else if existing.isEmpty {
+                        add("添加文字标签", .editLabel(connectorID, .middle))
+                    } else if let missing = ordered.first(where: { connector.label(at: $0) == nil }) {
+                        add("添加\(missing.title)标签", .editLabel(connectorID, missing))
                     }
                 }
             }
@@ -1409,11 +1453,6 @@ final class CanvasNSView: NSView {
             add("复制  ⌘C", .copy)
             add("剪切  ⌘X", .cut)
             add("删除  ⌫", .delete)
-            separator()
-            if !model.editableShapeIDs.isEmpty {
-                add("复制样式", .copyStyle)
-            }
-            add("粘贴样式", .pasteStyle, enabled: model.canPasteStyle)
             separator()
             add("创建分组  ⌘G", .group)
             if model.canUngroup {
@@ -1437,11 +1476,11 @@ final class CanvasNSView: NSView {
         switch action {
         case .editText(let id):
             model.beginTextEditing(shapeID: id)
-        case .addLabel(let id), .editLabel(let id):
-            model.beginLabelEditing(connectorID: id)
-        case .deleteLabel(let id):
+        case .editLabel(let id, let position):
+            model.beginLabelEditing(connectorID: id, position: position)
+        case .deleteLabel(let id, let position):
             model.selection = [id]
-            model.removeConnectorLabel()
+            model.removeConnectorLabel(at: position)
         case .duplicate:
             model.duplicateSelection()
         case .copy:

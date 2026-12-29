@@ -109,7 +109,7 @@ public enum DocumentRenderer {
             result = result.unionNonEmpty(polylineBox.expanded(by: expansion))
         }
 
-        if let label = connector.label, !label.text.isEmpty {
+        for label in connector.labels where !label.text.isEmpty {
             let anchor = ConnectionResolver.labelAnchor(for: resolved, position: label.position)
             result = result.unionNonEmpty(labelBounds(for: label, anchor: anchor))
         }
@@ -256,7 +256,7 @@ public enum DocumentRenderer {
             }
         }
 
-        if let label = connector.label, !label.text.isEmpty {
+        for label in connector.labels where !label.text.isEmpty {
             let anchor = ConnectionResolver.labelAnchor(for: resolved, position: label.position)
             drawConnectorLabel(label, anchor: anchor, in: context)
         }

@@ -77,7 +77,27 @@ struct WaypointRef: Equatable, Hashable {
 
 enum TextEditTarget: Equatable {
     case shape(UUID)
-    case connectorLabel(UUID)
+    case connectorLabel(UUID, ConnectorLabelPosition)
+}
+
+extension ConnectorLabelPosition {
+    /// 属性面板里使用的完整位置名称。
+    var title: String {
+        switch self {
+        case .nearStart: return "起点附近"
+        case .middle: return "正中"
+        case .nearEnd: return "终点附近"
+        }
+    }
+
+    /// 紧凑位置名称（按钮 / 菜单用）。
+    var shortTitle: String {
+        switch self {
+        case .nearStart: return "起点"
+        case .middle: return "正中"
+        case .nearEnd: return "终点"
+        }
+    }
 }
 
 /// D19 样式快照（复制 / 粘贴样式、吸管）。
@@ -878,11 +898,12 @@ final class EditorModel {
         textEditTarget = .shape(shapeID)
     }
 
-    func beginLabelEditing(connectorID: UUID) {
+    func beginLabelEditing(connectorID: UUID, position: ConnectorLabelPosition) {
         guard let connector = document.connector(withID: connectorID) else { return }
         selection = [connectorID]
-        textEditBuffer = connector.label?.text ?? ""
-        textEditTarget = .connectorLabel(connectorID)
+        selectedWaypoint = nil
+        textEditBuffer = connector.label(at: position)?.text ?? ""
+        textEditTarget = .connectorLabel(connectorID, position)
     }
 
     func commitTextEditing() {
@@ -894,13 +915,23 @@ final class EditorModel {
             perform("text") { doc in
                 doc.updateShape(id: id) { $0.text = text }
             }
-        case .connectorLabel(let id):
+        case .connectorLabel(let id, let position):
+            guard let connector = document.connector(withID: id) else { return }
+            let existing = connector.label(at: position)
+            let isEmpty = text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            // 新建时直接空提交：什么都不做，不产生空标签 / 撤销记录。
+            if isEmpty && existing == nil { return }
+            // 文字没有变化：不产生撤销记录。
+            if !isEmpty, let existing, existing.text == text { return }
             perform("label") { doc in
                 doc.updateConnector(id: id) { connector in
-                    if connector.label == nil {
-                        connector.label = ConnectorLabel(text: text, position: .middle)
+                    if isEmpty {
+                        // 把文字清空 → 该位置的标签消失。
+                        connector.setLabel(nil, at: position)
                     } else {
-                        connector.label?.text = text
+                        var label = connector.label(at: position) ?? ConnectorLabel(text: text, position: position)
+                        label.text = text
+                        connector.setLabel(label, at: position)
                     }
                 }
             }
@@ -1113,24 +1144,32 @@ final class EditorModel {
         }
     }
 
-    func addConnectorLabel() {
+    /// 在指定正式位置添加默认标签（属性面板按钮 / 便捷入口）。
+    func addConnectorLabel(at position: ConnectorLabelPosition = .middle) {
         updateSelectedConnectors(kind: "label") { connector in
-            if connector.label == nil {
-                connector.label = ConnectorLabel(text: "标签", position: .middle)
+            if connector.label(at: position) == nil {
+                connector.setLabel(ConnectorLabel(text: "标签", position: position), at: position)
             }
         }
     }
 
-    func setConnectorLabelPosition(_ position: ConnectorLabelPosition) {
-        updateSelectedConnectors(kind: "label") { $0.label?.position = position }
+    /// 设置指定位置的标签文字；文字为空时移除该位置的标签。
+    func setConnectorLabelText(_ text: String, at position: ConnectorLabelPosition) {
+        let isEmpty = text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        updateSelectedConnectors(kind: "label") { connector in
+            if isEmpty {
+                connector.setLabel(nil, at: position)
+            } else {
+                var label = connector.label(at: position) ?? ConnectorLabel(text: text, position: position)
+                label.text = text
+                connector.setLabel(label, at: position)
+            }
+        }
     }
 
-    func setConnectorLabelText(_ text: String) {
-        updateSelectedConnectors(kind: "label") { $0.label?.text = text }
-    }
-
-    func removeConnectorLabel() {
-        updateSelectedConnectors(kind: "label") { $0.label = nil }
+    /// 删除指定位置的标签（其它位置的标签保留）。
+    func removeConnectorLabel(at position: ConnectorLabelPosition) {
+        updateSelectedConnectors(kind: "label") { $0.setLabel(nil, at: position) }
     }
 
     // MARK: Waypoints (E5)
