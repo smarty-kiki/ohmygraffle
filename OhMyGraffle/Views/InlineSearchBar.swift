@@ -72,6 +72,10 @@ struct InlineSearchBar: View {
             RoundedRectangle(cornerRadius: 7)
                 .stroke(Color.accentColor.opacity(isFocused ? 0.55 : 0.2), lineWidth: 1)
         )
+        .onAppear {
+            // 展开后立即把键盘焦点交给输入框，点完可以直接打字。
+            focusInput()
+        }
     }
 
     private var counterText: String {
@@ -82,8 +86,16 @@ struct InlineSearchBar: View {
 
     private func expand() {
         isExpanded = true
+        focusInput()
+    }
+
+    /// 展开后工具栏需要一次布局更新才能拿到第一响应者，这里立即请求并在下一轮再确认一次。
+    private func focusInput() {
         DispatchQueue.main.async {
-            isFocused = true
+            if isExpanded { isFocused = true }
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
+            if isExpanded { isFocused = true }
         }
     }
 
