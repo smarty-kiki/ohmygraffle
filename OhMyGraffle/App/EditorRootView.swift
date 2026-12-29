@@ -40,7 +40,7 @@ struct DocumentScreen: View {
     @State private var toastTask: Task<Void, Never>?
 
     enum ActiveSheet: String, Identifiable {
-        case layers, search, shortcuts, export
+        case layers, shortcuts, export
         var id: String { rawValue }
     }
 
@@ -206,14 +206,7 @@ struct DocumentScreen: View {
             .help("浮层")
             .accessibilityLabel("属性面板")
 
-            Button {
-                activeSheet = .search
-            } label: {
-                Image(systemName: "magnifyingglass")
-            }
-            .keyboardShortcut("f", modifiers: .command)
-            .help("搜索")
-            .accessibilityLabel("搜索")
+            InlineSearchBar(model: model)
         }
     }
 
@@ -222,8 +215,6 @@ struct DocumentScreen: View {
         switch sheet {
         case .layers:
             LayerPanel(model: model)
-        case .search:
-            SearchView(model: model)
         case .shortcuts:
             ShortcutsSettingsView(model: model)
         case .export:
