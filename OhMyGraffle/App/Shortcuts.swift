@@ -357,10 +357,6 @@ final class ShortcutSettings {
         return command.defaultKey
     }
 
-    func display(for command: ShortcutCommand) -> String {
-        key(for: command)?.display ?? "未设置"
-    }
-
     func setKey(_ key: ShortcutKey, for command: ShortcutCommand) {
         overrides[command.rawValue] = key
         revision += 1

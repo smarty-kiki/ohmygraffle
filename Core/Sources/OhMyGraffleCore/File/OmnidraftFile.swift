@@ -22,8 +22,6 @@ public enum OmnidraftError: Error, Equatable, LocalizedError {
 /// 由 OmniGraffle 保存的文件没有该快照，则从 `data.plist` 尽力导入（不支持的属性/对象忽略）。
 /// 同时兼容旧版本 ohmygraffle 写出的纯 JSON 容器。
 public enum OmnidraftFile {
-    public static let fileExtension = "graffle"
-    public static let utiIdentifier = "com.omnigroup.omnigraffle.graffle"
     public static let formatIdentifier = "ohmygraffle.omnidraft"
     public static let currentVersion = 1
 

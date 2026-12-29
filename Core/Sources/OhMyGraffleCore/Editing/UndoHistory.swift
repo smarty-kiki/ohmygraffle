@@ -41,9 +41,6 @@ public struct UndoHistory<State> {
     public var undoDepth: Int { cursor }
     /// 只读辅助：撤销栈中记录的总步数（含已撤销、可重做的步骤）。
     public var recordedStepCount: Int { steps.count }
-    /// 只读辅助：可重做的批次数。
-    public var redoBatchCount: Int { redoBatches.count }
-
     /// 记录一次新的用户操作产生的状态。
     /// - Parameters:
     ///   - kind: 操作类型（如 "move"）。

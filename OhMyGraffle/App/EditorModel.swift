@@ -100,7 +100,7 @@ extension ConnectorLabelPosition {
     }
 }
 
-/// D19 样式快照（复制 / 粘贴样式、吸管）。
+/// D19 样式快照（吸管取样式 / 套用样式）。
 struct StyleSnapshot: Codable, Equatable {
     var fill: FillStyle
     var stroke: StrokeStyle?
@@ -669,10 +669,6 @@ final class EditorModel {
         return false
     }
 
-    func paste() {
-        pasteFromPasteboard(at: nil)
-    }
-
     var canPaste: Bool {
         let pasteboard = NSPasteboard.general
         if pasteboard.data(forType: NSPasteboard.PasteboardType(Self.clipboardType)) != nil { return true }
@@ -789,19 +785,6 @@ final class EditorModel {
 
     // MARK: Group (F1–F5)
 
-    func groupSelection() {
-        let ids = DocumentEditing.topLevelSelection(selection, in: document)
-        guard !ids.isEmpty else { return }
-        var gid: UUID?
-        perform("group") { doc in
-            gid = DocumentEditing.groupGraphics(ids: ids, in: &doc)
-        }
-        if let gid {
-            selection = [gid]
-            groupStack.removeAll()
-        }
-    }
-
     func ungroupSelection() {
         var revealed: Set<UUID> = []
         perform("ungroup") { doc in
@@ -832,17 +815,6 @@ final class EditorModel {
 
     // MARK: Alignment / distribution / z-order / auto layout
 
-    func alignSelection(_ mode: AlignMode) {
-        let ids = selection
-        perform("align") { doc in DocumentEditing.align(ids: ids, mode: mode, in: &doc) }
-    }
-
-    func distributeSelection(_ axis: DistributeAxis) {
-        let ids = selection
-        perform("distribute") { doc in DocumentEditing.distribute(ids: ids, axis: axis, in: &doc) }
-    }
-
-
     /// 参与「对齐与分布 / 层级与组合」的形状类对象：形状（含文本、图片、泳道）与群组，不含连接线。
     var selectedShapeLikeIDs: Set<UUID> {
         Set(selectedShapes.map(\.id)).union(selectedGroups.map(\.id))
@@ -863,13 +835,6 @@ final class EditorModel {
         let ids = selectedShapeLikeIDs
         guard ids.count >= 3 else { return }
         perform("distribute") { doc in DocumentEditing.distribute(ids: ids, axis: axis, in: &doc) }
-    }
-
-    /// 仅调整选中的形状类对象的叠放层级（连接线不参与）。
-    func reorderShapeLikeSelection(_ operation: ZOrderOperation) {
-        let ids = selectedShapeLikeIDs
-        guard !ids.isEmpty else { return }
-        perform("zorder") { doc in DocumentEditing.reorder(ids: ids, operation: operation, in: &doc) }
     }
 
     /// 按拖拽后的顺序重排选中的形状类对象（`bottomToTopOrder` 为自底向上顺序，连接线不参与）。
@@ -1459,7 +1424,7 @@ final class EditorModel {
         }
     }
 
-    // MARK: D19 style presets / clipboard / eyedropper
+    // MARK: D19 style presets / eyedropper
 
     func applyShapePreset(_ preset: ShapeStylePreset) {
         updateSelectedShapes(kind: "preset") { shape in

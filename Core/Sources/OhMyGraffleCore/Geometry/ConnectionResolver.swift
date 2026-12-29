@@ -229,9 +229,4 @@ public enum ConnectionResolver {
             return ny >= 0 ? .bottom : .top
         }
     }
-
-    /// Side chosen for a connector leaving `rect` toward `point` (same logic, outward direction).
-    public static func sideForDrag(from rect: CGRect, toward point: CGPoint) -> PortSide {
-        nearestSide(of: rect, toward: point)
-    }
 }

@@ -18,15 +18,6 @@ public enum PortSide: String, Codable, Equatable, CaseIterable, Sendable {
         case .left: return CGVector(dx: -1, dy: 0)
         }
     }
-
-    public var opposite: PortSide {
-        switch self {
-        case .top: return .bottom
-        case .bottom: return .top
-        case .left: return .right
-        case .right: return .left
-        }
-    }
 }
 
 // MARK: - Arrows

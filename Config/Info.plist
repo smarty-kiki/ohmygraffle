@@ -41,10 +41,36 @@
 			<string>Editor</string>
 			<key>LSHandlerRank</key>
 			<string>Alternate</string>
+			<key>CFBundleTypeExtensions</key>
+			<array>
+				<string>graffle</string>
+			</array>
 			<key>LSItemContentTypes</key>
 			<array>
+				<string>com.ohmygraffle.graffle</string>
 				<string>com.omnigroup.omnigraffle.graffle</string>
 			</array>
+		</dict>
+	</array>
+	<key>UTExportedTypeDeclarations</key>
+	<array>
+		<dict>
+			<key>UTTypeIdentifier</key>
+			<string>com.ohmygraffle.graffle</string>
+			<key>UTTypeDescription</key>
+			<string>ohmygraffle 文稿</string>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>public.data</string>
+				<string>public.content</string>
+			</array>
+			<key>UTTypeTagSpecification</key>
+			<dict>
+				<key>public.filename-extension</key>
+				<array>
+					<string>graffle</string>
+				</array>
+			</dict>
 		</dict>
 	</array>
 </dict>

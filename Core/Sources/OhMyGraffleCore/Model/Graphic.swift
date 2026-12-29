@@ -17,11 +17,6 @@ public enum ShapeKind: Codable, Equatable, Sendable {
     case textBlock
     case swimlane(SwimlaneOrientation)
     case image
-
-    public var isSwimlane: Bool {
-        if case .swimlane = self { return true }
-        return false
-    }
 }
 
 // MARK: - Shape

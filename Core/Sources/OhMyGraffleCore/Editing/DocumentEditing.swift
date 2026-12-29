@@ -9,10 +9,6 @@ public enum DistributeAxis: String, CaseIterable, Sendable {
     case horizontal, vertical
 }
 
-public enum ZOrderOperation: String, CaseIterable, Sendable {
-    case bringToFront, sendToBack, bringForward, sendBackward
-}
-
 /// Pure value-type editing operations on `OmniDocument`.
 /// Every function mutates the document in place; the caller (app) is responsible for undo bookkeeping.
 public enum DocumentEditing {
@@ -93,100 +89,6 @@ public enum DocumentEditing {
         let node = LayerNode.layer(name: "图层 1")
         document.canvas.layers.append(node)
         return node.id
-    }
-
-    /// Flat list of layer tree nodes with depth/parent, in display order (root first).
-    public static func flattenLayers(in document: OmniDocument) -> [(node: LayerNode, depth: Int, parentID: UUID?)] {
-        var result: [(node: LayerNode, depth: Int, parentID: UUID?)] = []
-        func visit(_ nodes: [LayerNode], depth: Int, parentID: UUID?) {
-            for node in nodes {
-                result.append((node: node, depth: depth, parentID: parentID))
-                if let children = node.children {
-                    visit(children, depth: depth + 1, parentID: node.id)
-                }
-            }
-        }
-        visit(document.canvas.layers, depth: 0, parentID: nil)
-        return result
-    }
-
-    /// Find a layer node (group or leaf) by id.
-    public static func layerNode(withID id: UUID, in document: OmniDocument) -> LayerNode? {
-        findLayerNode(id, in: document.canvas.layers)
-    }
-
-    /// Create an empty layer group (C1b).
-    @discardableResult
-    public static func createLayerGroup(name: String = "图层组", in document: inout OmniDocument, childIDs: [UUID] = []) -> UUID? {
-        var uniqueIDs: [UUID] = []
-        var seen: Set<UUID> = []
-        for id in childIDs where seen.insert(id).inserted {
-            uniqueIDs.append(id)
-        }
-        for id in uniqueIDs {
-            guard findLayerNode(id, in: document.canvas.layers) != nil else { return nil }
-        }
-
-        let idSet = Set(uniqueIDs)
-        let anchor = idSet.isEmpty ? nil : firstSelectedLayerHit(in: document.canvas.layers, ids: idSet, parentID: nil)
-
-        var detached: [LayerNode] = []
-        if !idSet.isEmpty {
-            detachLayerNodes(&document.canvas.layers, ids: idSet, removed: &detached)
-        }
-
-        let newGroup = LayerNode.group(name: name, children: detached)
-        var inserted = false
-        if let anchor = anchor {
-            if let parentID = anchor.parentID {
-                inserted = insertLayerNode(newGroup, intoGroup: parentID, at: anchor.index, in: &document.canvas.layers)
-            } else {
-                let index = min(max(anchor.index, 0), document.canvas.layers.count)
-                document.canvas.layers.insert(newGroup, at: index)
-                inserted = true
-            }
-        }
-        if !inserted {
-            document.canvas.layers.append(newGroup)
-        }
-        return newGroup.id
-    }
-
-    /// Drag & drop move (C1a/C1b).
-    /// - `parentID == nil` moves to root level at `index` (nil = end).
-    /// - `parentID != nil` moves into that group at `index` (nil = end).
-    /// Rejects moving a node into itself or its own descendant.
-    @discardableResult
-    public static func moveLayer(id: UUID, toParent parentID: UUID?, at index: Int?, in document: inout OmniDocument) -> Bool {
-        guard let sourceNode = findLayerNode(id, in: document.canvas.layers) else { return false }
-        if let parentID = parentID {
-            if parentID == id { return false }
-            guard let parentNode = findLayerNode(parentID, in: document.canvas.layers) else { return false }
-            guard parentNode.children != nil else { return false }
-            if let children = sourceNode.children, containsLayerNode(parentID, in: children) {
-                return false
-            }
-        }
-        guard let removed = removeLayerNode(id: id, from: &document.canvas.layers) else { return false }
-        if let parentID = parentID {
-            if insertLayerNode(removed, intoGroup: parentID, at: index, in: &document.canvas.layers) {
-                return true
-            }
-            // Should not happen after validation; restore to root so nothing is lost.
-            document.canvas.layers.append(removed)
-            return false
-        } else {
-            let count = document.canvas.layers.count
-            let target = index.map { min(max($0, 0), count) } ?? count
-            document.canvas.layers.insert(removed, at: target)
-            return true
-        }
-    }
-
-    /// Delete a layer node (and its contents).
-    @discardableResult
-    public static func deleteLayer(id: UUID, in document: inout OmniDocument) -> Bool {
-        removeLayerNode(id: id, from: &document.canvas.layers) != nil
     }
 
     // MARK: - Creation
@@ -549,33 +451,7 @@ public enum DocumentEditing {
         }
     }
 
-    // MARK: - Z-order (G7, E10)
-
-    public static func reorder(ids: Set<UUID>, operation: ZOrderOperation, in document: inout OmniDocument) {
-        guard !ids.isEmpty else { return }
-        var groupParents: Set<UUID> = []
-        var layerParents: Set<UUID> = []
-        for id in ids {
-            guard document.graphic(withID: id) != nil else { continue }
-            if let parentID = document.parentGroupID(of: id) {
-                groupParents.insert(parentID)
-            } else if let layerID = document.layerID(containing: id) {
-                layerParents.insert(layerID)
-            }
-        }
-        for parentID in groupParents {
-            _ = document.updateGroup(id: parentID) { group in
-                reorderList(&group.children, selected: ids, operation: operation)
-            }
-        }
-        for layerID in layerParents {
-            _ = mutateLayerNode(&document.canvas.layers, layerID: layerID) { node in
-                guard node.children == nil else { return false }
-                reorderList(&node.objects, selected: ids, operation: operation)
-                return true
-            }
-        }
-    }
+    // MARK: - Z-order（属性浮层拖拽排序）
 
     /// 按给定顺序重排选中的图形（`toOrder` 为自底向上顺序，与列表存储顺序一致）。
     /// 选中图形占据的原有槽位保持不变，未选中的兄弟图形位置不动，仅调整选中图形之间的相对叠放顺序。
@@ -798,83 +674,6 @@ public enum DocumentEditing {
         return nil
     }
 
-    private static func containsLayerNode(_ id: UUID, in nodes: [LayerNode]) -> Bool {
-        for node in nodes {
-            if node.id == id { return true }
-            if let children = node.children, containsLayerNode(id, in: children) { return true }
-        }
-        return false
-    }
-
-    private static func firstSelectedLayerHit(
-        in nodes: [LayerNode],
-        ids: Set<UUID>,
-        parentID: UUID?
-    ) -> (node: LayerNode, parentID: UUID?, index: Int)? {
-        for (index, node) in nodes.enumerated() {
-            if ids.contains(node.id) {
-                return (node: node, parentID: parentID, index: index)
-            }
-            if let children = node.children,
-               let hit = firstSelectedLayerHit(in: children, ids: ids, parentID: node.id) {
-                return hit
-            }
-        }
-        return nil
-    }
-
-    private static func detachLayerNodes(_ nodes: inout [LayerNode], ids: Set<UUID>, removed: inout [LayerNode]) {
-        var index = 0
-        while index < nodes.count {
-            if ids.contains(nodes[index].id) {
-                removed.append(nodes.remove(at: index))
-                continue
-            }
-            if var children = nodes[index].children {
-                let before = removed.count
-                detachLayerNodes(&children, ids: ids, removed: &removed)
-                if removed.count != before {
-                    nodes[index].children = children
-                }
-            }
-            index += 1
-        }
-    }
-
-    private static func removeLayerNode(id: UUID, from nodes: inout [LayerNode]) -> LayerNode? {
-        if let index = nodes.firstIndex(where: { $0.id == id }) {
-            return nodes.remove(at: index)
-        }
-        for i in nodes.indices {
-            if var children = nodes[i].children {
-                if let removed = removeLayerNode(id: id, from: &children) {
-                    nodes[i].children = children
-                    return removed
-                }
-            }
-        }
-        return nil
-    }
-
-    private static func insertLayerNode(_ node: LayerNode, intoGroup groupID: UUID, at index: Int?, in nodes: inout [LayerNode]) -> Bool {
-        for i in nodes.indices {
-            if nodes[i].id == groupID {
-                guard var children = nodes[i].children else { return false }
-                let insertionIndex = index.map { min(max($0, 0), children.count) } ?? children.count
-                children.insert(node, at: insertionIndex)
-                nodes[i].children = children
-                return true
-            }
-            if var children = nodes[i].children {
-                if insertLayerNode(node, intoGroup: groupID, at: index, in: &children) {
-                    nodes[i].children = children
-                    return true
-                }
-            }
-        }
-        return false
-    }
-
     /// Mutate the layer node with `layerID` wherever it is in the tree.
     private static func mutateLayerNode(_ nodes: inout [LayerNode], layerID: UUID, _ body: (inout LayerNode) -> Bool) -> Bool {
         for i in nodes.indices {
@@ -931,37 +730,6 @@ public enum DocumentEditing {
             guard node.children == nil else { return false }
             body(&node.objects)
             return true
-        }
-    }
-
-    private static func reorderList(_ list: inout [Graphic], selected: Set<UUID>, operation: ZOrderOperation) {
-        let count = list.count
-        guard count > 1 else { return }
-        switch operation {
-        case .bringToFront:
-            let picked = list.filter { selected.contains($0.id) }
-            let rest = list.filter { !selected.contains($0.id) }
-            list = rest + picked
-        case .sendToBack:
-            let picked = list.filter { selected.contains($0.id) }
-            let rest = list.filter { !selected.contains($0.id) }
-            list = picked + rest
-        case .bringForward:
-            var i = count - 1
-            while i >= 0 {
-                if selected.contains(list[i].id), i + 1 < count, !selected.contains(list[i + 1].id) {
-                    list.swapAt(i, i + 1)
-                }
-                i -= 1
-            }
-        case .sendBackward:
-            var i = 0
-            while i < count {
-                if selected.contains(list[i].id), i - 1 >= 0, !selected.contains(list[i - 1].id) {
-                    list.swapAt(i, i - 1)
-                }
-                i += 1
-            }
         }
     }
 

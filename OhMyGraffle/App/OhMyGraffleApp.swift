@@ -3,16 +3,28 @@ import UniformTypeIdentifiers
 import OhMyGraffleCore
 
 extension UTType {
-    /// `.graffle` 文档类型：直接使用系统对 .graffle 后缀解析出的类型（OmniGraffle document），
-    /// 保存面板中只显示一个文件格式；若系统未注册 .graffle 则按后缀动态构造。
-    static let graffleDocument: UTType = UTType(filenameExtension: "graffle")
-        ?? UTType(tag: "graffle", tagClass: .filenameExtension, conformingTo: .data)
-        ?? .data
+    /// 应用在 Info.plist 中导出的 `.graffle` 类型：不依赖本机是否安装 OmniGraffle。
+    static let graffleDocument: UTType = {
+        if let own = UTType("com.ohmygraffle.graffle") { return own }
+        return UTType(tag: "graffle", tagClass: .filenameExtension, conformingTo: .data)
+            ?? UTType(filenameExtension: "graffle")
+            ?? .data
+    }()
+
+    /// OmniGraffle 的 `.graffle` 类型（仅当系统已注册时可用），用于打开真实 OmniGraffle 文件。
+    static let omniGraffleDocument: UTType? = {
+        guard let type = UTType("com.omnigroup.omnigraffle.graffle"), type != .graffleDocument else { return nil }
+        return type
+    }()
 }
 
 /// `.graffle` 的 FileDocument 包装：DocumentGroup 负责新建 / 打开 / 自动保存 / 文档标题菜单（A1、A3、A4）。
 struct OmnidraftDocument: FileDocument {
-    static var readableContentTypes: [UTType] { [.graffleDocument] }
+    static var readableContentTypes: [UTType] {
+        var types: [UTType] = [.graffleDocument]
+        if let omni = UTType.omniGraffleDocument { types.append(omni) }
+        return types
+    }
     static var writableContentTypes: [UTType] { [.graffleDocument] }
 
     var document: OmniDocument

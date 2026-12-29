@@ -98,7 +98,7 @@ final class CanvasNSView: NSView {
         case moveSelection(ids: Set<UUID>, startCanvas: CGPoint, bbox: CGRect, lastDelta: CGSize, mergeKey: String)
         case resizeHandle(handle: HandleKind, shapeID: UUID?, scaleIDs: Set<UUID>, originalBounds: CGRect, currentBounds: CGRect, startCanvas: CGPoint)
         case moveWaypoint(WaypointRef)
-        case drawShape(kind: ShapeKind, startCanvas: CGPoint, currentCanvas: CGPoint)
+        case drawText(startCanvas: CGPoint, currentCanvas: CGPoint)
         case drawConnector(sourceID: UUID, startCanvas: CGPoint, currentCanvas: CGPoint, targetID: UUID?, targetSide: PortSide?)
     }
 
@@ -251,15 +251,6 @@ final class CanvasNSView: NSView {
         }
     }
 
-    /// 形状模式下按 ↑ ↓ 循环切换形状种类。
-    private func cycleShapeKind(delta: Int, model: EditorModel) {
-        let kinds = ShapeToolKind.allCases
-        guard !kinds.isEmpty else { return }
-        let current = kinds.firstIndex(of: model.shapeToolKind) ?? 0
-        let next = ((current + delta) % kinds.count + kinds.count) % kinds.count
-        model.shapeToolKind = kinds[next]
-    }
-
     /// 松开 / 失焦 / 开始编辑时，还原按住式快捷键的临时状态。
     private func resetMomentaryState() {
         if momentaryTool != nil {
@@ -338,7 +329,7 @@ final class CanvasNSView: NSView {
 
         // 4. Overlays (view coordinates)
         drawSelectionOverlay(ctx, model: model, resolved: resolved)
-        drawDragPreview(ctx, model: model, resolved: resolved)
+        drawDragPreview(ctx, model: model)
         drawSnapGuides(ctx, model: model)
         drawRulers(ctx, model: model)
     }
@@ -460,7 +451,7 @@ final class CanvasNSView: NSView {
         }
     }
 
-    private func drawDragPreview(_ ctx: CGContext, model: EditorModel, resolved: [UUID: ResolvedConnector]) {
+    private func drawDragPreview(_ ctx: CGContext, model: EditorModel) {
         switch drag {
         case .marquee(let start, let current):
             let r = CGRect(x: min(start.x, current.x), y: min(start.y, current.y), width: abs(current.x - start.x), height: abs(current.y - start.y))
@@ -470,7 +461,7 @@ final class CanvasNSView: NSView {
             ctx.setLineWidth(1)
             ctx.stroke(r)
 
-        case .drawShape(_, let startCanvas, let currentCanvas):
+        case .drawText(let startCanvas, let currentCanvas):
             let a = toView(startCanvas)
             let b = toView(currentCanvas)
             let r = CGRect(x: min(a.x, b.x), y: min(a.y, b.y), width: max(2, abs(b.x - a.x)), height: max(2, abs(b.y - a.y)))
@@ -521,7 +512,6 @@ final class CanvasNSView: NSView {
         default:
             break
         }
-        _ = resolved
     }
 
     private func drawSnapGuides(_ ctx: CGContext, model: EditorModel) {
@@ -762,24 +752,8 @@ final class CanvasNSView: NSView {
             }
             needsDisplay = true
             return
-        case .shape:
-            switch hit(at: vp) {
-            case .shape(let id), .connector(let id), .connectorLabel(let id, _):
-                model.select(id)
-            case .none:
-                let size: CGSize
-                switch model.shapeToolKind {
-                case .swimlaneHorizontal, .swimlaneVertical: size = CGSize(width: 280, height: 180)
-                default: size = CGSize(width: 140, height: 64)
-                }
-                let rect = CGRect(x: cp.x - size.width / 2, y: cp.y - size.height / 2, width: size.width, height: size.height)
-                model.addShape(kind: model.shapeToolKind.shapeKind, frame: rect)
-            default:
-                break
-            }
-            needsDisplay = true
-            return
-        case .connector, .hand:
+        case .shape, .connector, .hand:
+            // D 形状模式在 mouseDown 中直接处理创建；这里不处理拖拽绘制形状。
             break
         case .select:
             break
@@ -792,7 +766,6 @@ final class CanvasNSView: NSView {
             case .connector(let id):
                 // 连接线已经单选时：点击线段的起点 / 正中 / 终点三段之一 → 在对应位置添加或编辑标签。
                 if connectorWasSoleSelectionOnMouseDown, !addToSelection,
-                   let connector = model.document.connector(withID: id),
                    let resolved = model.resolvedConnectors[id] {
                     let position = ConnectionResolver.labelPosition(for: cp, on: resolved)
                     model.select(id)
@@ -1023,9 +996,10 @@ final class CanvasNSView: NSView {
                 drag = .marquee(startView: vp, currentView: vp)
             }
         case .shape:
-            drag = .drawShape(kind: model.shapeToolKind.shapeKind, startCanvas: cp, currentCanvas: cp)
+            // D 形状模式在 mouseDown 中直接创建形状，不进入拖拽绘制状态。
+            drag = .none
         case .text:
-            drag = .drawShape(kind: .textBlock, startCanvas: cp, currentCanvas: cp)
+            drag = .drawText(startCanvas: cp, currentCanvas: cp)
         case .connector:
             if let sourceID = shapeHit(at: vp) {
                 drag = .drawConnector(sourceID: sourceID, startCanvas: cp, currentCanvas: cp, targetID: nil, targetSide: nil)
@@ -1070,8 +1044,8 @@ final class CanvasNSView: NSView {
         case .moveWaypoint(let ref):
             model.moveWaypoint(of: ref.connectorID, at: ref.index - 1, to: cp)
 
-        case .drawShape(let kind, let startCanvas, _):
-            drag = .drawShape(kind: kind, startCanvas: startCanvas, currentCanvas: cp)
+        case .drawText(let startCanvas, _):
+            drag = .drawText(startCanvas: startCanvas, currentCanvas: cp)
 
         case .drawConnector(let sourceID, let startCanvas, _, _, _):
             var targetID: UUID? = nil
@@ -1115,22 +1089,14 @@ final class CanvasNSView: NSView {
                 model.clearSelection()
             }
 
-        case .drawShape(let kind, let startCanvas, _):
+        case .drawText(let startCanvas, _):
             var rect = CGRect(x: min(startCanvas.x, cp.x), y: min(startCanvas.y, cp.y), width: abs(cp.x - startCanvas.x), height: abs(cp.y - startCanvas.y))
             if rect.width < 8 && rect.height < 8 {
-                let size: CGSize
-                switch kind {
-                case .textBlock: size = CGSize(width: 120, height: 36)
-                case .swimlane: size = CGSize(width: 280, height: 180)
-                case .image: size = CGSize(width: 160, height: 120)
-                default: size = CGSize(width: 140, height: 64)
-                }
+                let size = CGSize(width: 120, height: 36)
                 rect = CGRect(x: startCanvas.x - size.width / 2, y: startCanvas.y - size.height / 2, width: size.width, height: size.height)
             }
-            if let id = model.addShape(kind: kind, frame: rect) {
-                if case .textBlock = kind {
-                    model.beginTextEditing(shapeID: id)
-                }
+            if let id = model.addShape(kind: .textBlock, frame: rect) {
+                model.beginTextEditing(shapeID: id)
             }
 
         case .drawConnector(let sourceID, let startCanvas, _, let targetID, _):
@@ -1380,21 +1346,10 @@ final class CanvasNSView: NSView {
         if key.modifiers.isEmpty {
             switch key.input {
             case "up":
-                if model.tool == .shape {
-                    // 形状模式下：↑ ↓ 切换要绘制的形状种类
-                    cycleShapeKind(delta: -1, model: model)
-                    needsDisplay = true
-                    return
-                }
                 model.nudgeSelection(dx: 0, dy: -EditorModel.nudgeStep)
                 needsDisplay = true
                 return
             case "down":
-                if model.tool == .shape {
-                    cycleShapeKind(delta: 1, model: model)
-                    needsDisplay = true
-                    return
-                }
                 model.nudgeSelection(dx: 0, dy: EditorModel.nudgeStep)
                 needsDisplay = true
                 return

@@ -118,21 +118,6 @@ public enum PolylineMath {
         return points.last ?? first
     }
 
-    /// Direction (unit vector) of the polyline at `distance` from the start.
-    public static func directionAlong(_ points: [CGPoint], distance: CGFloat) -> CGVector {
-        guard points.count > 1 else { return CGVector(dx: 1, dy: 0) }
-        var remaining = max(0, distance)
-        for i in 1..<points.count {
-            let a = points[i - 1], b = points[i]
-            let seg = a.distance(to: b)
-            if remaining <= seg || i == points.count - 1 {
-                return CGVector(dx: b.x - a.x, dy: b.y - a.y).normalized
-            }
-            remaining -= seg
-        }
-        return CGVector(dx: 1, dy: 0)
-    }
-
     /// Shortest distance from `point` to the polyline segments.
     public static func distance(from point: CGPoint, toPolyline points: [CGPoint]) -> CGFloat {
         guard !points.isEmpty else { return .greatestFiniteMagnitude }

@@ -23,10 +23,6 @@ final class EditingTests: XCTestCase {
         XCTAssertEqual(actual.height, expected.height, accuracy: accuracy, file: file, line: line)
     }
 
-    private func groupLayerChildren(_ id: UUID, in document: OmniDocument) -> [UUID] {
-        DocumentEditing.layerNode(withID: id, in: document)?.children?.map { $0.id } ?? []
-    }
-
     // MARK: - Frames & selection
 
     func testFrameAndBoundingBox() {
@@ -107,113 +103,6 @@ final class EditingTests: XCTestCase {
         XCTAssertEqual(doc.canvas.layers.count, 1)
     }
 
-    func testFlattenLayersAndLayerLookup() {
-        let leafA = LayerNode.layer(name: "A")
-        let leafB = LayerNode.layer(name: "B")
-        let leafC = LayerNode.layer(name: "C")
-        let g2 = LayerNode.group(name: "G2", children: [leafB])
-        let g1 = LayerNode.group(name: "G1", children: [leafA, g2])
-        let doc = OmniDocument(canvas: Canvas(layers: [g1, leafC]))
-
-        let flat = DocumentEditing.flattenLayers(in: doc)
-        XCTAssertEqual(flat.map { $0.node.name }, ["G1", "A", "G2", "B", "C"])
-        XCTAssertEqual(flat.map { $0.depth }, [0, 1, 1, 2, 0])
-        XCTAssertNil(flat[0].parentID)
-        XCTAssertEqual(flat[1].parentID, g1.id)
-        XCTAssertEqual(flat[2].parentID, g1.id)
-        XCTAssertEqual(flat[3].parentID, g2.id)
-        XCTAssertNil(flat[4].parentID)
-
-        XCTAssertEqual(DocumentEditing.layerNode(withID: leafB.id, in: doc)?.name, "B")
-        XCTAssertEqual(DocumentEditing.layerNode(withID: g2.id, in: doc)?.isGroup, true)
-        XCTAssertEqual(DocumentEditing.layerNode(withID: leafC.id, in: doc)?.name, "C")
-        XCTAssertNil(DocumentEditing.layerNode(withID: UUID(), in: doc))
-
-        var mutable = doc
-        XCTAssertEqual(DocumentEditing.ensureEditableLayer(in: &mutable), leafA.id)
-        XCTAssertEqual(mutable.canvas.layers.count, 2)
-    }
-
-    func testLayerTreeOperations() {
-        var doc = OmniDocument.newDocument()
-        let l1 = doc.canvas.layers[0].id
-        let l2 = LayerNode.layer(name: "图层 2")
-        let l3 = LayerNode.layer(name: "图层 3")
-        doc.canvas.layers.append(contentsOf: [l2, l3])
-        XCTAssertEqual(doc.canvas.layers.map { $0.id }, [l1, l2.id, l3.id])
-
-        // moveLayer to root at index 0.
-        XCTAssertTrue(DocumentEditing.moveLayer(id: l3.id, toParent: nil, at: 0, in: &doc))
-        XCTAssertEqual(doc.canvas.layers.map { $0.id }, [l3.id, l1, l2.id])
-        // moveLayer to end (index nil).
-        XCTAssertTrue(DocumentEditing.moveLayer(id: l1, toParent: nil, at: nil, in: &doc))
-        XCTAssertEqual(doc.canvas.layers.map { $0.id }, [l3.id, l2.id, l1])
-        // Out-of-range index clamps to end.
-        XCTAssertTrue(DocumentEditing.moveLayer(id: l3.id, toParent: nil, at: 99, in: &doc))
-        XCTAssertEqual(doc.canvas.layers.map { $0.id }, [l2.id, l1, l3.id])
-        XCTAssertFalse(DocumentEditing.moveLayer(id: UUID(), toParent: nil, at: 0, in: &doc))
-
-        // createLayerGroup with an invalid child id returns nil and leaves the tree untouched.
-        XCTAssertNil(DocumentEditing.createLayerGroup(name: "坏组", in: &doc, childIDs: [l2.id, UUID()]))
-        XCTAssertEqual(doc.canvas.layers.map { $0.id }, [l2.id, l1, l3.id])
-
-        // createLayerGroup detaches nodes, keeps tree order, inserts at first detached node's location.
-        let gid = DocumentEditing.createLayerGroup(name: "组 A", in: &doc, childIDs: [l3.id, l1])!
-        XCTAssertEqual(doc.canvas.layers.map { $0.id }, [l2.id, gid])
-        let groupNode = DocumentEditing.layerNode(withID: gid, in: doc)!
-        XCTAssertEqual(groupNode.name, "组 A")
-        XCTAssertEqual(groupNode.isGroup, true)
-        XCTAssertEqual(groupNode.children?.map { $0.id }, [l1, l3.id])
-        XCTAssertEqual(groupNode.children?.first?.name, "图层 1")
-
-        // Empty childIDs appends an empty group at root.
-        let emptyGroupID = DocumentEditing.createLayerGroup(in: &doc, childIDs: [])!
-        XCTAssertEqual(doc.canvas.layers.last?.id, emptyGroupID)
-        XCTAssertEqual(doc.canvas.layers.last?.name, "图层组")
-        XCTAssertEqual(doc.canvas.layers.last?.children?.isEmpty, true)
-        XCTAssertEqual(doc.canvas.layers.map { $0.id }, [l2.id, gid, emptyGroupID])
-
-        // Move a root leaf into the group at index 0.
-        XCTAssertTrue(DocumentEditing.moveLayer(id: l2.id, toParent: gid, at: 0, in: &doc))
-        XCTAssertEqual(doc.canvas.layers.map { $0.id }, [gid, emptyGroupID])
-        XCTAssertEqual(groupLayerChildren(gid, in: doc), [l2.id, l1, l3.id])
-
-        // Move a nested leaf out of the group to root index 1.
-        XCTAssertTrue(DocumentEditing.moveLayer(id: l1, toParent: nil, at: 1, in: &doc))
-        XCTAssertEqual(doc.canvas.layers.map { $0.id }, [gid, l1, emptyGroupID])
-        XCTAssertEqual(groupLayerChildren(gid, in: doc), [l2.id, l3.id])
-
-        // Reject moving a group into itself or its own descendant.
-        XCTAssertFalse(DocumentEditing.moveLayer(id: gid, toParent: gid, at: 0, in: &doc))
-        XCTAssertFalse(DocumentEditing.moveLayer(id: gid, toParent: l2.id, at: 0, in: &doc))
-        // Reject moving into a leaf layer or a missing parent.
-        XCTAssertFalse(DocumentEditing.moveLayer(id: l1, toParent: l2.id, at: 0, in: &doc))
-        XCTAssertFalse(DocumentEditing.moveLayer(id: l1, toParent: UUID(), at: 0, in: &doc))
-        // Tree unchanged after rejected moves.
-        XCTAssertEqual(doc.canvas.layers.map { $0.id }, [gid, l1, emptyGroupID])
-        XCTAssertEqual(groupLayerChildren(gid, in: doc), [l2.id, l3.id])
-
-        // Move a group into another group (nested layer groups) and back to root.
-        let gid2 = DocumentEditing.createLayerGroup(name: "外层", in: &doc, childIDs: [gid])!
-        XCTAssertEqual(doc.canvas.layers.map { $0.id }, [gid2, l1, emptyGroupID])
-        XCTAssertEqual(groupLayerChildren(gid2, in: doc), [gid])
-        XCTAssertEqual(groupLayerChildren(gid, in: doc), [l2.id, l3.id])
-        // Reject moving the outer group into the inner group.
-        XCTAssertFalse(DocumentEditing.moveLayer(id: gid2, toParent: gid, at: 0, in: &doc))
-        XCTAssertTrue(DocumentEditing.moveLayer(id: gid, toParent: nil, at: nil, in: &doc))
-        XCTAssertEqual(doc.canvas.layers.map { $0.id }, [gid2, l1, emptyGroupID, gid])
-        XCTAssertTrue(groupLayerChildren(gid2, in: doc).isEmpty)
-
-        // deleteLayer nested.
-        XCTAssertTrue(DocumentEditing.deleteLayer(id: l2.id, in: &doc))
-        XCTAssertEqual(groupLayerChildren(gid, in: doc), [l3.id])
-        XCTAssertFalse(DocumentEditing.deleteLayer(id: l2.id, in: &doc))
-        XCTAssertFalse(DocumentEditing.deleteLayer(id: UUID(), in: &doc))
-        XCTAssertTrue(DocumentEditing.deleteLayer(id: gid, in: &doc))
-        XCTAssertEqual(doc.canvas.layers.map { $0.id }, [gid2, l1, emptyGroupID])
-        XCTAssertNil(DocumentEditing.layerNode(withID: l3.id, in: doc))
-    }
-
     // MARK: - Creation
 
     func testAddShapeAndImage() {
@@ -268,7 +157,7 @@ final class EditingTests: XCTestCase {
         // Add into a leaf layer nested inside a layer group.
         let nestedLeafID = groupLayer.children![0].id
         let nested = DocumentEditing.addShape(kind: .diamond, frame: rect(0, 0, 20, 20), in: &doc, layerID: nestedLeafID)
-        XCTAssertEqual(DocumentEditing.layerNode(withID: nestedLeafID, in: doc)?.objects.map { $0.id }, [nested.id])
+        XCTAssertEqual(doc.allLeafLayers().first(where: { $0.id == nestedLeafID })?.objects.map { $0.id }, [nested.id])
 
         // Image.
         let data = Data([1, 2, 3, 4])
@@ -767,8 +656,8 @@ final class EditingTests: XCTestCase {
         let q = DocumentEditing.addShape(kind: .rectangle, frame: rect(40, 0, 20, 20), in: &doc2, layerID: secondLayer.id)
         let crossGroup = DocumentEditing.groupGraphics(ids: [p.id, q.id], in: &doc2)!
         XCTAssertEqual(doc2.group(withID: crossGroup)?.children.map { $0.id }, [p.id, q.id])
-        XCTAssertEqual(DocumentEditing.layerNode(withID: firstLayerID, in: doc2)?.objects.map { $0.id }, [crossGroup])
-        XCTAssertEqual(DocumentEditing.layerNode(withID: secondLayer.id, in: doc2)?.objects.count, 0)
+        XCTAssertEqual(doc2.allLeafLayers().first(where: { $0.id == firstLayerID })?.objects.map { $0.id }, [crossGroup])
+        XCTAssertEqual(doc2.allLeafLayers().first(where: { $0.id == secondLayer.id })?.objects.count, 0)
 
         // Group inserted at the position of the topmost removed item, preserving relative order.
         var doc3 = OmniDocument.newDocument()
@@ -897,75 +786,6 @@ final class EditingTests: XCTestCase {
     }
 
     // MARK: - Z-order
-
-    func testReorderFourOperations() {
-        func makeLayerDoc() -> (OmniDocument, [UUID]) {
-            var doc = OmniDocument.newDocument()
-            var ids: [UUID] = []
-            for _ in 0..<4 {
-                ids.append(DocumentEditing.addShape(kind: .rectangle, frame: rect(0, 0, 10, 10), in: &doc).id)
-            }
-            return (doc, ids)
-        }
-        func order(_ doc: OmniDocument) -> [UUID] {
-            doc.allLeafLayers()[0].objects.map { $0.id }
-        }
-
-        // bringToFront: selected keep original relative order and go to the end (top).
-        var (doc1, ids1) = makeLayerDoc()
-        DocumentEditing.reorder(ids: [ids1[0], ids1[1]], operation: .bringToFront, in: &doc1)
-        XCTAssertEqual(order(doc1), [ids1[2], ids1[3], ids1[0], ids1[1]])
-        var (doc1b, ids1b) = makeLayerDoc()
-        DocumentEditing.reorder(ids: [ids1b[1], ids1b[0]], operation: .bringToFront, in: &doc1b)
-        XCTAssertEqual(order(doc1b), [ids1b[2], ids1b[3], ids1b[0], ids1b[1]])
-
-        // sendToBack: selected go to the front (bottom) in original order.
-        var (doc2, ids2) = makeLayerDoc()
-        DocumentEditing.reorder(ids: [ids2[3], ids2[1]], operation: .sendToBack, in: &doc2)
-        XCTAssertEqual(order(doc2), [ids2[1], ids2[3], ids2[0], ids2[2]])
-
-        // bringForward: each selected moves up by one.
-        var (doc3, ids3) = makeLayerDoc()
-        DocumentEditing.reorder(ids: [ids3[0]], operation: .bringForward, in: &doc3)
-        XCTAssertEqual(order(doc3), [ids3[1], ids3[0], ids3[2], ids3[3]])
-        DocumentEditing.reorder(ids: [ids3[0]], operation: .bringForward, in: &doc3)
-        XCTAssertEqual(order(doc3), [ids3[1], ids3[2], ids3[0], ids3[3]])
-        // Block of two selected moves up one each, preserving order.
-        var (doc3b, ids3b) = makeLayerDoc()
-        DocumentEditing.reorder(ids: [ids3b[0], ids3b[1]], operation: .bringForward, in: &doc3b)
-        XCTAssertEqual(order(doc3b), [ids3b[2], ids3b[0], ids3b[1], ids3b[3]])
-        // Top item stays at top.
-        DocumentEditing.reorder(ids: [ids3b[3]], operation: .bringForward, in: &doc3b)
-        XCTAssertEqual(order(doc3b), [ids3b[2], ids3b[0], ids3b[1], ids3b[3]])
-
-        // sendBackward: inverse of bringForward.
-        var (doc4, ids4) = makeLayerDoc()
-        DocumentEditing.reorder(ids: [ids4[2], ids4[3]], operation: .sendBackward, in: &doc4)
-        XCTAssertEqual(order(doc4), [ids4[0], ids4[2], ids4[3], ids4[1]])
-        DocumentEditing.reorder(ids: [ids4[0]], operation: .sendBackward, in: &doc4)
-        XCTAssertEqual(order(doc4), [ids4[0], ids4[2], ids4[3], ids4[1]])
-
-        // Reorder inside a group's children and in a leaf layer at the same time.
-        var doc5 = OmniDocument.newDocument()
-        let g1 = DocumentEditing.addShape(kind: .rectangle, frame: rect(0, 0, 10, 10), in: &doc5)
-        let g2 = DocumentEditing.addShape(kind: .rectangle, frame: rect(20, 0, 10, 10), in: &doc5)
-        let g3 = DocumentEditing.addShape(kind: .rectangle, frame: rect(40, 0, 10, 10), in: &doc5)
-        let top = DocumentEditing.addShape(kind: .rectangle, frame: rect(60, 0, 10, 10), in: &doc5)
-        let other = DocumentEditing.addShape(kind: .rectangle, frame: rect(80, 0, 10, 10), in: &doc5)
-        let groupID = DocumentEditing.groupGraphics(ids: [g1.id, g2.id, g3.id], in: &doc5)!
-        XCTAssertEqual(doc5.allLeafLayers()[0].objects.map { $0.id }, [groupID, top.id, other.id])
-        DocumentEditing.reorder(ids: [g1.id, top.id], operation: .bringToFront, in: &doc5)
-        XCTAssertEqual(doc5.group(withID: groupID)?.children.map { $0.id }, [g2.id, g3.id, g1.id])
-        XCTAssertEqual(doc5.allLeafLayers()[0].objects.map { $0.id }, [groupID, other.id, top.id])
-        DocumentEditing.reorder(ids: [g2.id], operation: .sendBackward, in: &doc5)
-        XCTAssertEqual(doc5.group(withID: groupID)?.children.map { $0.id }, [g2.id, g3.id, g1.id])
-        DocumentEditing.reorder(ids: [g1.id], operation: .sendBackward, in: &doc5)
-        XCTAssertEqual(doc5.group(withID: groupID)?.children.map { $0.id }, [g2.id, g1.id, g3.id])
-
-        // Unknown ids: no-op.
-        DocumentEditing.reorder(ids: [UUID()], operation: .bringToFront, in: &doc5)
-        XCTAssertEqual(doc5.allLeafLayers()[0].objects.map { $0.id }, [groupID, other.id, top.id])
-    }
 
     // MARK: - Bulk updates
 
