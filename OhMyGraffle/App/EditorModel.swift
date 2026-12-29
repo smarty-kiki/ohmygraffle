@@ -569,8 +569,25 @@ final class EditorModel {
             return addImage(data: data, frame: rect) != nil
         }
 
-        // 3. 文字 → 文字块
+        // 3. 文字 → 若当前单选了一个形状 / 文本框，直接粘贴进去（替换其文字）；否则新建文字块。
         if let raw = pasteboard.string(forType: .string)?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty {
+            let selectedShapes = self.selectedShapes
+            if selection.count == 1, selectedShapes.count == 1 {
+                let targetShape = selectedShapes[0]
+                var canHoldText = true
+                if case .image = targetShape.kind { canHoldText = false }
+                if canHoldText {
+                    perform("paste-text") { doc in
+                        doc.updateShape(id: targetShape.id) { shape in
+                            shape.text = raw
+                        }
+                    }
+                    selection = [targetShape.id]
+                    selectedWaypoint = nil
+                    return true
+                }
+            }
+
             let style = TextStyle.defaultTextBlock
             let measured = DocumentRenderer.textSize(for: raw, style: style, maxWidth: 320)
             let width = max(80, min(340, measured.width + 16))
