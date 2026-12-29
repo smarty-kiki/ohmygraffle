@@ -157,7 +157,7 @@ enum ShortcutCommand: String, CaseIterable, Codable {
     // 视图与窗口
     case zoomIn, zoomOut, zoomActualSize, zoomToFit, toggleInspector
     // 应用
-    case search, exportPNG
+    case search
 
     var category: ShortcutCategory {
         switch self {
@@ -176,7 +176,7 @@ enum ShortcutCommand: String, CaseIterable, Codable {
             return .autoLayout
         case .zoomIn, .zoomOut, .zoomActualSize, .zoomToFit, .toggleInspector:
             return .view
-        case .search, .exportPNG:
+        case .search:
             return .app
         }
     }
@@ -222,7 +222,6 @@ enum ShortcutCommand: String, CaseIterable, Codable {
         case .zoomToFit: return "缩放以适应内容"
         case .toggleInspector: return "显示 / 隐藏右侧浮层"
         case .search: return "搜索"
-        case .exportPNG: return "导出 PNG…"
         }
     }
 
@@ -267,7 +266,6 @@ enum ShortcutCommand: String, CaseIterable, Codable {
         case .zoomToFit: return "缩放并居中显示全部内容"
         case .toggleInspector: return "展开或收起右侧属性浮层"
         case .search: return "展开并聚焦工具栏搜索框"
-        case .exportPNG: return "打开导出 PNG 面板"
         }
     }
 
@@ -304,7 +302,6 @@ enum ShortcutCommand: String, CaseIterable, Codable {
         case .zoomToFit: return ShortcutKey("1", [.command])
         case .toggleInspector: return nil
         case .search: return ShortcutKey("f", [.command])
-        case .exportPNG: return ShortcutKey("e", [.command, .shift])
         }
     }
 

@@ -1483,7 +1483,6 @@ final class CanvasNSView: NSView {
         case .autoConnect: model.autoConnectSelection()
         case .toggleInspector: model.toggleInspectorRequestToken &+= 1
         case .search: model.searchRequestToken &+= 1
-        case .exportPNG: model.exportRequestToken &+= 1
         }
         needsDisplay = true
     }

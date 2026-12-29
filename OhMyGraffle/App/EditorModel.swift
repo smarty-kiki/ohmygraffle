@@ -243,7 +243,6 @@ final class EditorModel {
 
     // 由快捷键触发的界面请求（视图监听这些 token 执行展开搜索 / 导出 / 切换浮层等）。
     var searchRequestToken: Int = 0
-    var exportRequestToken: Int = 0
     var shortcutsSettingsRequestToken: Int = 0
     var toggleInspectorRequestToken: Int = 0
 
@@ -1505,15 +1504,4 @@ final class EditorModel {
         centerOn(rect: hit.anchorRect.expanded(by: 120))
     }
 
-    // MARK: Export (A2)
-
-    func exportPNGData(area: PNGExportOptions.Area, background: PNGExportOptions.Background) -> Data? {
-        let options = PNGExportOptions(area: area, background: background, scale: 2)
-        return PNGRenderer.renderPNGData(document: document, options: options)
-    }
-
-    func exportPreviewCGImage(area: PNGExportOptions.Area, background: PNGExportOptions.Background) -> CGImage? {
-        let options = PNGExportOptions(area: area, background: background, scale: 2)
-        return PNGRenderer.renderCGImage(document: document, options: options)
-    }
 }

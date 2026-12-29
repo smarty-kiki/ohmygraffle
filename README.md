@@ -29,7 +29,7 @@ ohmygraffle/
 ├── OhMyGraffle/                  macOS App（SwiftUI 外壳 + AppKit 画布）
 │   ├── App/                      OhMyGraffleApp(DocumentGroup) / OmnidraftDocument(FileDocument) / EditorModel / Shortcuts
 │   ├── Canvas/                   CanvasNSView(绘制 + 鼠标键盘交互) / MinimapView
-│   └── Views/                    EditorRootView / InspectorPanel / LayerPanel / SearchView / ExportSheet / ShortcutsSettingsView
+│   └── Views/                    EditorRootView / InspectorPanel / LayerPanel / SearchView / ShortcutsSettingsView
 ├── Config/Info.plist             文档类型与 .graffle UTI
 └── OhMyGraffle.xcodeproj
 ```
@@ -77,4 +77,4 @@ open OhMyGraffle.xcodeproj
 - **文字标签**：双击自动优化连接线（或右键「添加文字标签」），标签吸附到三个正式位置（起点附近 / 正中 / 终点附近）。
 - **分组**：⌘G / ⇧⌘G；双击分组进入组内编辑，Esc 或「退出分组」返回。
 - **图层**：右上「⋯ → 图层」；长按拖动排序，拖到图层组上放入组内，拖到「移到顶层」拖出组外。
-- **导出 PNG**：右上「⋯ → 导出 PNG…」。
+- **复制为图片**：选中元素按 ⌘C，剪贴板同时写入本应用内部数据与透明底 PNG，可粘贴到其它应用。

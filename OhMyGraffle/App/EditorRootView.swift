@@ -40,7 +40,7 @@ struct DocumentScreen: View {
     @State private var toastTask: Task<Void, Never>?
 
     enum ActiveSheet: String, Identifiable {
-        case layers, shortcuts, export
+        case layers, shortcuts
         var id: String { rawValue }
     }
 
@@ -56,9 +56,6 @@ struct DocumentScreen: View {
         .onChange(of: model.statusMessage) { _, newValue in
             scheduleStatusClear(newValue)
         }
-        .onChange(of: model.exportRequestToken) { _, _ in
-            activeSheet = .export
-        }
         .onChange(of: model.shortcutsSettingsRequestToken) { _, _ in
             activeSheet = .shortcuts
         }
@@ -68,8 +65,7 @@ struct DocumentScreen: View {
             }
         }
         .focusedSceneValue(\.documentActions, DocumentActions(
-            showShortcuts: { activeSheet = .shortcuts },
-            showExport: { activeSheet = .export }
+            showShortcuts: { activeSheet = .shortcuts }
         ))
     }
 
@@ -231,8 +227,6 @@ struct DocumentScreen: View {
             LayerPanel(model: model)
         case .shortcuts:
             ShortcutsSettingsView(model: model)
-        case .export:
-            ExportSheet(model: model)
         }
     }
 
@@ -479,7 +473,6 @@ struct ToolModeBar: View {
 /// 当前聚焦文档窗口可执行的菜单操作（供顶部菜单栏命令调用）。
 struct DocumentActions {
     var showShortcuts: () -> Void
-    var showExport: () -> Void
 }
 
 struct DocumentActionsKey: FocusedValueKey {
@@ -493,7 +486,7 @@ extension FocusedValues {
     }
 }
 
-/// 应用菜单（显示应用名称的那一块）里的「快捷键设置…」，以及文件菜单里的「导出 PNG…」。
+/// 应用菜单（显示应用名称的那一块）里的「快捷键设置…」。
 struct OhMyGraffleCommands: Commands {
     @FocusedValue(\.documentActions) private var actions
 
@@ -503,13 +496,6 @@ struct OhMyGraffleCommands: Commands {
                 actions?.showShortcuts()
             }
             .keyboardShortcut(",", modifiers: .command)
-            .disabled(actions == nil)
-        }
-
-        CommandGroup(after: .saveItem) {
-            Button("导出 PNG…") {
-                actions?.showExport()
-            }
             .disabled(actions == nil)
         }
     }
