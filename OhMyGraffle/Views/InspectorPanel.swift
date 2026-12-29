@@ -124,10 +124,9 @@ struct InspectorPanel: View {
                 } else {
                     nextStepCaption
                     actionContent
+                    Divider()
+                    PaletteSection(model: model)
                 }
-
-                Divider()
-                PaletteSection(model: model)
             }
             .padding(14)
         }
