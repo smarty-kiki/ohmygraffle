@@ -56,6 +56,17 @@ struct DocumentScreen: View {
         .onChange(of: model.statusMessage) { _, newValue in
             scheduleStatusClear(newValue)
         }
+        .onChange(of: model.exportRequestToken) { _, _ in
+            activeSheet = .export
+        }
+        .onChange(of: model.shortcutsSettingsRequestToken) { _, _ in
+            activeSheet = .shortcuts
+        }
+        .onChange(of: model.toggleInspectorRequestToken) { _, _ in
+            withAnimation(.easeInOut(duration: 0.18)) {
+                showInspector.toggle()
+            }
+        }
         .focusedSceneValue(\.documentActions, DocumentActions(
             showShortcuts: { activeSheet = .shortcuts },
             showExport: { activeSheet = .export }
@@ -334,7 +345,7 @@ extension ToolMode {
     var shortcutCommand: ShortcutCommand {
         switch self {
         case .select: return .toolSelect
-        case .shape: return .toolShape
+        case .shape: return .duplicate
         case .connector: return .toolConnector
         case .text: return .toolText
         case .hand: return .toolHand
@@ -435,8 +446,8 @@ struct ToolModeBar: View {
     }
 
     private func shortcutDisplay(for mode: ToolMode) -> String {
-        let key = model.shortcuts.key(for: mode.shortcutCommand)
-        return key.display.isEmpty ? "—" : key.display
+        guard let key = model.shortcuts.key(for: mode.shortcutCommand), !key.display.isEmpty else { return "—" }
+        return key.display
     }
 
     private func modeLabel(title: String, symbol: String, active: Bool, showsChevron: Bool = false) -> some View {
@@ -499,7 +510,6 @@ struct OhMyGraffleCommands: Commands {
             Button("导出 PNG…") {
                 actions?.showExport()
             }
-            .keyboardShortcut("e", modifiers: [.command, .shift])
             .disabled(actions == nil)
         }
     }

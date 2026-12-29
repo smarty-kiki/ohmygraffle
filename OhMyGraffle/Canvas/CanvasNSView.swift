@@ -189,7 +189,7 @@ final class CanvasNSView: NSView {
 
     private func isToolCommand(_ command: ShortcutCommand) -> Bool {
         switch command {
-        case .toolSelect, .toolShape, .toolConnector, .toolText, .toolHand: return true
+        case .toolSelect, .toolConnector, .toolText, .toolHand: return true
         default: return false
         }
     }
@@ -197,7 +197,7 @@ final class CanvasNSView: NSView {
     private func toolMode(for command: ShortcutCommand) -> ToolMode {
         switch command {
         case .toolSelect: return .select
-        case .toolShape: return .shape
+        case .duplicate: return .shape
         case .toolConnector: return .connector
         case .toolText: return .text
         case .toolHand: return .hand
@@ -1424,7 +1424,7 @@ final class CanvasNSView: NSView {
         guard let model else { super.keyUp(with: event); return }
         if model.textEditTarget != nil { super.keyUp(with: event); return }
         let key = ShortcutKey.from(event: event)
-        if let momentary = momentaryTool, model.shortcuts.key(for: momentary) == key {
+        if let momentary = momentaryTool, let boundKey = model.shortcuts.key(for: momentary), boundKey == key {
             model.tool = .select
             momentaryTool = nil
             needsDisplay = true
@@ -1445,7 +1445,6 @@ final class CanvasNSView: NSView {
         guard let model else { return }
         switch command {
         case .toolSelect: model.tool = .select
-        case .toolShape: model.tool = .shape
         case .toolConnector: model.tool = .connector
         case .toolText: model.tool = .text
         case .toolHand: model.tool = .hand
@@ -1468,6 +1467,32 @@ final class CanvasNSView: NSView {
         case .sendBackward: model.reorderSelection(.sendBackward)
         case .bringToFront: model.reorderSelection(.bringToFront)
         case .sendToBack: model.reorderSelection(.sendToBack)
+        case .editText: model.beginTextEditingForSelection()
+        case .bold: model.toggleBoldOnSelection()
+        case .italic: model.toggleItalicOnSelection()
+        case .underline: model.toggleUnderlineOnSelection()
+        case .enterGroup:
+            if let id = model.selection.first, model.selection.count == 1, model.document.group(withID: id) != nil {
+                model.enterGroup(id)
+            }
+        case .exitGroup: model.exitGroup()
+        case .alignLeft: model.alignShapeLikeSelection(.left)
+        case .alignCenterX: model.alignShapeLikeSelection(.centerX)
+        case .alignRight: model.alignShapeLikeSelection(.right)
+        case .alignTop: model.alignShapeLikeSelection(.top)
+        case .alignCenterY: model.alignShapeLikeSelection(.centerY)
+        case .alignBottom: model.alignShapeLikeSelection(.bottom)
+        case .distributeHorizontal: model.distributeShapeLikeSelection(.horizontal)
+        case .distributeVertical: model.distributeShapeLikeSelection(.vertical)
+        case .layoutHierarchicalDown: model.autoLayoutHierarchical(direction: .topToBottom)
+        case .layoutHierarchicalRight: model.autoLayoutHierarchical(direction: .leftToRight)
+        case .layoutMindmap: model.autoLayoutRadial()
+        case .layoutGrid: model.gridAlignSelection()
+        case .autoRoute: model.autoRouteAll()
+        case .autoConnect: model.autoConnectSelection()
+        case .toggleInspector: model.toggleInspectorRequestToken &+= 1
+        case .search: model.searchRequestToken &+= 1
+        case .exportPNG: model.exportRequestToken &+= 1
         }
         needsDisplay = true
     }

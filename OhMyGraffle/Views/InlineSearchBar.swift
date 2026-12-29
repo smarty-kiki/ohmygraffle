@@ -17,10 +17,15 @@ struct InlineSearchBar: View {
     @State private var focusToken = 0
 
     var body: some View {
-        if isExpanded {
-            expandedBar
-        } else {
-            collapsedButton
+        Group {
+            if isExpanded {
+                expandedBar
+            } else {
+                collapsedButton
+            }
+        }
+        .onChange(of: model.searchRequestToken) { _, _ in
+            expand()
         }
     }
 
@@ -30,7 +35,7 @@ struct InlineSearchBar: View {
         } label: {
             Image(systemName: "magnifyingglass")
         }
-        .keyboardShortcut("f", modifiers: .command)
+        .modifier(OptionalKeyboardShortcut(shortcut: model.shortcuts.key(for: .search)?.keyboardShortcut))
         .help("搜索")
         .accessibilityLabel("搜索")
     }

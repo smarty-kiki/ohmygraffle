@@ -241,6 +241,12 @@ final class EditorModel {
     var searchQuery: String = ""
     var searchHits: [SearchHit] = []
 
+    // 由快捷键触发的界面请求（视图监听这些 token 执行展开搜索 / 导出 / 切换浮层等）。
+    var searchRequestToken: Int = 0
+    var exportRequestToken: Int = 0
+    var shortcutsSettingsRequestToken: Int = 0
+    var toggleInspectorRequestToken: Int = 0
+
     // MARK: Init
 
     init(document: OmniDocument, shortcuts: ShortcutSettings? = nil) {
@@ -984,6 +990,32 @@ final class EditorModel {
         selectedWaypoint = nil
         textEditBuffer = initialText ?? shape.text
         textEditTarget = .shape(shapeID)
+    }
+
+    /// 快捷键「编辑文字」：编辑当前单选形状的文字；单选连接线时编辑它的第一个标签。
+    func beginTextEditingForSelection() {
+        if let shape = selectedShapes.first, selection.count == 1 {
+            if case .image = shape.kind { return }
+            beginTextEditing(shapeID: shape.id)
+        } else if let connector = selectedConnectors.first, selection.count == 1,
+                  let label = connector.labels.first {
+            beginLabelEditing(connectorID: connector.id, position: label.position)
+        }
+    }
+
+    func toggleBoldOnSelection() {
+        guard let shape = selectedShapes.first else { return }
+        setBold(!shape.textStyle.isBold)
+    }
+
+    func toggleItalicOnSelection() {
+        guard let shape = selectedShapes.first else { return }
+        setItalic(!shape.textStyle.isItalic)
+    }
+
+    func toggleUnderlineOnSelection() {
+        guard let shape = selectedShapes.first else { return }
+        setUnderline(!shape.textStyle.isUnderlined)
     }
 
     func beginLabelEditing(connectorID: UUID, position: ConnectorLabelPosition) {
