@@ -49,12 +49,9 @@ struct DocumentScreen: View {
     static let iconNames = ["star.fill", "checkmark.circle.fill", "exclamationmark.triangle.fill", "flag.fill", "lightbulb.fill", "bell.fill", "heart.fill", "bolt.fill"]
 
     var body: some View {
-        GeometryReader { proxy in
-            // 把画布 / 浮层整体放在窗口工具栏（安全区）之下，避免内容画到透明工具栏后面
-            mainContent
-                .padding(.top, proxy.safeAreaInsets.top)
-        }
-        .toolbar { toolbarContent }
+        // SwiftUI 的根内容已经位于工具栏下方安全区；画布视图自身 clipsToBounds，不会画到工具栏后面。
+        mainContent
+            .toolbar { toolbarContent }
         .toolbarBackground(.visible, for: .windowToolbar)
         .toolbarBackground(Color(nsColor: .windowBackgroundColor), for: .windowToolbar)
         .sheet(item: $activeSheet) { sheet in
@@ -191,15 +188,6 @@ struct DocumentScreen: View {
 
         ToolbarItemGroup(placement: .primaryAction) {
             Menu {
-                Section("插入形状") {
-                    ForEach(ShapeToolKind.allCases) { kind in
-                        Button {
-                            insertShapeAtCenter(kind.shapeKind)
-                        } label: {
-                            Label(kind.title, systemImage: kind.symbol)
-                        }
-                    }
-                }
                 Section("插入图片 / 图标") {
                     Button {
                         showImageImporter = true

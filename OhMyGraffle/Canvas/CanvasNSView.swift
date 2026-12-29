@@ -114,6 +114,8 @@ final class CanvasNSView: NSView {
     private func commonInit() {
         wantsLayer = true
         layer?.backgroundColor = NSColor.white.cgColor
+        clipsToBounds = true
+        layer?.masksToBounds = true
         addSubview(readout)
     }
 

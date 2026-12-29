@@ -73,10 +73,20 @@ public enum OrthogonalRouter {
         }
 
         let pad = max(0, request.padding)
+        // 若某个障碍把起点/终点或端口 stub 包在内部（例如紧贴源/目标形状的其它形状，
+        // 或目标形状本身就嵌套在泳道里），连接线无法避开它——直接忽略该不可避免的障碍，
+        // 否则网格寻路必然失败并退化到全局网格 / 无避障 Z 形线（很慢）。
+        let anchorPoints = [request.start, request.end, startStub, endStub]
+        func containsStrictly(_ rect: CGRect, _ p: CGPoint) -> Bool {
+            let eps: CGFloat = 1e-6
+            return p.x > rect.minX + eps && p.x < rect.maxX - eps && p.y > rect.minY + eps && p.y < rect.maxY - eps
+        }
         let expandedObstacles: [CGRect] = request.obstacles.compactMap { obstacle in
             // Expand first so that a zero-width/zero-height obstacle still reserves `padding`.
             let expanded = obstacle.rect.standardized.expanded(by: pad)
             return (expanded.width > 1e-6 && expanded.height > 1e-6) ? expanded : nil
+        }.filter { rect in
+            !anchorPoints.contains { containsStrictly(rect, $0) }
         }
 
         // 快速路径：先用简单 Z/L 走线尝试；无障碍阻挡时直接返回（绝大多数情况）。
