@@ -195,7 +195,12 @@ struct DocumentScreen: View {
             .accessibilityLabel("缩放")
         }
 
-        ToolbarItemGroup(placement: .primaryAction) {
+        // 搜索与右侧浮层拆分到两个独立的 ToolbarItem：搜索在左（右起第二个），浮层固定在最右侧。
+        ToolbarItem(placement: .primaryAction) {
+            InlineSearchBar(model: model)
+        }
+
+        ToolbarItem(placement: .primaryAction) {
             Button {
                 withAnimation(.easeInOut(duration: 0.18)) {
                     showInspector.toggle()
@@ -205,8 +210,6 @@ struct DocumentScreen: View {
             }
             .help("浮层")
             .accessibilityLabel("属性面板")
-
-            InlineSearchBar(model: model)
         }
     }
 
