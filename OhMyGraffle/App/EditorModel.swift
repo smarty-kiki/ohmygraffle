@@ -881,12 +881,14 @@ final class EditorModel {
         updateSelectedConnectors(kind: "routing") { $0.routing = routing }
     }
 
-    /// 切换为手工正交折线：用当前解析出的折线中间点作为初始折点，画面不跳变。
+    /// 切换为手工正交折线：用当前解析出的折线中间点作为初始折点，并固化当前自动选择的连接边，画面不跳变。
     func switchSelectedToManualRouting() {
         let resolved = resolvedConnectors
         updateSelectedConnectors(kind: "routing") { connector in
             if connector.routing.isAuto, let r = resolved[connector.id] {
                 let inner = Array(r.points.dropFirst().dropLast())
+                connector.source.side = r.sourceSide
+                connector.target.side = r.targetSide
                 connector.routing = .orthogonalManual(waypoints: inner)
             }
         }

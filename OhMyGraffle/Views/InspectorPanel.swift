@@ -316,28 +316,42 @@ struct InspectorPanel: View {
             .pickerStyle(.segmented)
             .font(.footnote)
 
-            // D20：连接线所在的边可改换；改换后同边连接点自动重排
-            HStack(spacing: 6) {
-                Text("起点边").font(.caption).foregroundStyle(.secondary).frame(width: 42, alignment: .leading)
-                Picker("", selection: Binding(get: { connector.source.side }, set: { model.setConnectorSourceSide($0) })) {
-                    Text("上").tag(PortSide.top)
-                    Text("右").tag(PortSide.right)
-                    Text("下").tag(PortSide.bottom)
-                    Text("左").tag(PortSide.left)
+            // D20：自动优化连接线按两个形状的相对方向自动选择所在边；手工折线可手动指定边
+            if connector.routing.isAuto && !connector.isSelfLoop {
+                let resolvedSides = model.resolvedConnectors[connector.id]
+                HStack(spacing: 6) {
+                    Text("连接边").font(.caption).foregroundStyle(.secondary)
+                    Spacer()
+                    Text("自动：起点\(sideTitle(resolvedSides?.sourceSide ?? connector.source.side)) → 终点\(sideTitle(resolvedSides?.targetSide ?? connector.target.side))")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
                 }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-            }
-            HStack(spacing: 6) {
-                Text("终点边").font(.caption).foregroundStyle(.secondary).frame(width: 42, alignment: .leading)
-                Picker("", selection: Binding(get: { connector.target.side }, set: { model.setConnectorTargetSide($0) })) {
-                    Text("上").tag(PortSide.top)
-                    Text("右").tag(PortSide.right)
-                    Text("下").tag(PortSide.bottom)
-                    Text("左").tag(PortSide.left)
+                Text("会随两个形状的相对方向自动换边，并在该边中部自动排布连接点。")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+            } else {
+                HStack(spacing: 6) {
+                    Text("起点边").font(.caption).foregroundStyle(.secondary).frame(width: 42, alignment: .leading)
+                    Picker("", selection: Binding(get: { connector.source.side }, set: { model.setConnectorSourceSide($0) })) {
+                        Text("上").tag(PortSide.top)
+                        Text("右").tag(PortSide.right)
+                        Text("下").tag(PortSide.bottom)
+                        Text("左").tag(PortSide.left)
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
                 }
-                .pickerStyle(.segmented)
-                .labelsHidden()
+                HStack(spacing: 6) {
+                    Text("终点边").font(.caption).foregroundStyle(.secondary).frame(width: 42, alignment: .leading)
+                    Picker("", selection: Binding(get: { connector.target.side }, set: { model.setConnectorTargetSide($0) })) {
+                        Text("上").tag(PortSide.top)
+                        Text("右").tag(PortSide.right)
+                        Text("下").tag(PortSide.bottom)
+                        Text("左").tag(PortSide.left)
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                }
             }
 
             HStack(spacing: 6) {
@@ -526,6 +540,15 @@ struct InspectorPanel: View {
         if let width { frame.size.width = CGFloat(max(4, width)) }
         if let height { frame.size.height = CGFloat(max(4, height)) }
         model.resizeShape(id: shape.id, to: frame, mergeKey: "frame-\(shape.id.uuidString)")
+    }
+
+    private func sideTitle(_ side: PortSide) -> String {
+        switch side {
+        case .top: return "上"
+        case .right: return "右"
+        case .bottom: return "下"
+        case .left: return "左"
+        }
     }
 
     private func dashKind(_ dash: [Double]) -> Int {

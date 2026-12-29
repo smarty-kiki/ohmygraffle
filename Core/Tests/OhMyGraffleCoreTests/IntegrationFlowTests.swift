@@ -16,9 +16,10 @@ final class IntegrationFlowTests: XCTestCase {
     func testAutoArrangedConnectionPointsOnSameEdge() {
         var doc = OmniDocument.newDocument()
         let a = makeShape(&doc, x: 0, y: 0, text: "A")
-        let b = makeShape(&doc, x: 300, y: 200, text: "B")
-        let c = makeShape(&doc, x: 500, y: 200, text: "C")
-        let d = makeShape(&doc, x: 700, y: 200, text: "D")
+        // b、c、d 都放在 a 的下方（自动优化会按相对方向把连接边选为 a 的底边）
+        let b = makeShape(&doc, x: 0, y: 300, text: "B")
+        let c = makeShape(&doc, x: 200, y: 300, text: "C")
+        let d = makeShape(&doc, x: 400, y: 300, text: "D")
 
         func connect(_ target: ShapeObject) -> UUID {
             let connector = DocumentEditing.addConnector(
@@ -68,12 +69,27 @@ final class IntegrationFlowTests: XCTestCase {
         XCTAssertEqual(xs2[1] - xs2[0], ConnectionPointCalculator.preferredSpacing, accuracy: 0.01)
         XCTAssertEqual((xs2[0] + xs2[1]) / 2, a.frame.midX, accuracy: 0.01)
 
-        // 换边：把 c2 的起点从底边改到右边 → 底边只剩 c1（回到中点），右边出现 c2
-        doc.updateConnector(id: c2) { $0.source.side = .right }
+        // 换边：把形状 c 移到 a 的右侧 → 自动优化连接线应按两个形状的相对方向自动换边：
+        // c2 的起点从底边改到右边、终点改到左边；底边只剩 c1（回到中点）
+        DocumentEditing.move(ids: [c.id], by: CGSize(width: 320, height: -300), in: &doc)
         let resolvedAfterSideChange = ConnectionResolver.resolve(document: doc)
+        XCTAssertEqual(resolvedAfterSideChange[c1]!.sourceSide, .bottom)
         XCTAssertEqual(resolvedAfterSideChange[c1]!.startPoint.x, a.frame.midX, accuracy: 0.01)
-        XCTAssertEqual(resolvedAfterSideChange[c2]!.startPoint.x, a.frame.maxX, accuracy: 0.01, "改换到右边后连接点落在右边")
+        XCTAssertEqual(resolvedAfterSideChange[c2]!.sourceSide, .right, "形状移到右侧后连接边自动换到右边")
+        XCTAssertEqual(resolvedAfterSideChange[c2]!.targetSide, .left, "目标端自动换到左边")
+        XCTAssertEqual(resolvedAfterSideChange[c2]!.startPoint.x, a.frame.maxX, accuracy: 0.01, "换边后连接点落在右边")
         XCTAssertEqual(resolvedAfterSideChange[c2]!.startPoint.y, a.frame.midY, accuracy: 0.01)
+        XCTAssertEqual(resolvedAfterSideChange[c2]!.endPoint.x, doc.shape(withID: c.id)!.frame.minX, accuracy: 0.01, "终点落在 c 的左边")
+        XCTAssertTrue(OrthogonalRouter.isOrthogonal(resolvedAfterSideChange[c2]!.points))
+
+        // 多条线共享新边时仍按 D20 自动排布：把 b 也移到 a 的右侧（与 c 同右边）
+        DocumentEditing.move(ids: [b.id], by: CGSize(width: 320, height: -300), in: &doc)
+        let resolvedShared = ConnectionResolver.resolve(document: doc)
+        XCTAssertEqual(resolvedShared[c1]!.sourceSide, .right)
+        XCTAssertEqual(resolvedShared[c2]!.sourceSide, .right)
+        let rightYs = [resolvedShared[c1]!.startPoint.y, resolvedShared[c2]!.startPoint.y].sorted()
+        XCTAssertEqual(rightYs[1] - rightYs[0], ConnectionPointCalculator.preferredSpacing, accuracy: 0.01, "同边两条线间距均匀")
+        XCTAssertEqual((rightYs[0] + rightYs[1]) / 2, a.frame.midY, accuracy: 0.01, "以右边中点居中")
     }
 
     // MARK: 端到端：编辑 → 布局 → 保存/打开 → 导出 → 搜索

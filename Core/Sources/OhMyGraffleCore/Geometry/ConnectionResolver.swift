@@ -61,13 +61,16 @@ public enum ConnectionResolver {
         }
 
         var groups: [Key: [EndRef]] = [:]
+        var sidesByConnector: [UUID: (source: PortSide, target: PortSide)] = [:]
         for c in connectors {
             let srcCenter = frames[c.source.objectID]?.center ?? .zero
             let dstCenter = frames[c.target.objectID]?.center ?? .zero
-            let a = EndRef(connectorID: c.id, isSource: true, shapeID: c.source.objectID, side: c.source.side, otherShapeCenter: dstCenter)
-            let b = EndRef(connectorID: c.id, isSource: false, shapeID: c.target.objectID, side: c.target.side, otherShapeCenter: srcCenter)
-            groups[Key(shapeID: c.source.objectID, side: c.source.side), default: []].append(a)
-            groups[Key(shapeID: c.target.objectID, side: c.target.side), default: []].append(b)
+            let sides = effectiveSides(for: c, frames: frames)
+            sidesByConnector[c.id] = sides
+            let a = EndRef(connectorID: c.id, isSource: true, shapeID: c.source.objectID, side: sides.source, otherShapeCenter: dstCenter)
+            let b = EndRef(connectorID: c.id, isSource: false, shapeID: c.target.objectID, side: sides.target, otherShapeCenter: srcCenter)
+            groups[Key(shapeID: c.source.objectID, side: sides.source), default: []].append(a)
+            groups[Key(shapeID: c.target.objectID, side: sides.target), default: []].append(b)
         }
 
         // Assign anchors per (shape, side): order endpoints to avoid crossings.
@@ -106,15 +109,16 @@ public enum ConnectionResolver {
         let allObstacles: [(UUID, CGRect)] = shapes.map { ($0.id, $0.frame) }
 
         for c in connectors {
-            let start = anchorFor[anchorKey(c.id, isSource: true)] ?? frames[c.source.objectID]?.edgeMidpoint(c.source.side) ?? .zero
-            let end = anchorFor[anchorKey(c.id, isSource: false)] ?? frames[c.target.objectID]?.edgeMidpoint(c.target.side) ?? .zero
+            let sides = sidesByConnector[c.id] ?? (c.source.side, c.target.side)
+            let start = anchorFor[anchorKey(c.id, isSource: true)] ?? frames[c.source.objectID]?.edgeMidpoint(sides.source) ?? .zero
+            let end = anchorFor[anchorKey(c.id, isSource: false)] ?? frames[c.target.objectID]?.edgeMidpoint(sides.target) ?? .zero
 
             let points: [CGPoint]
             if c.isSelfLoop, let rect = frames[c.source.objectID] {
                 if case .orthogonalManual(let waypoints) = c.routing, !waypoints.isEmpty {
                     points = OrthogonalRouter.simplify([start] + waypoints + [end])
                 } else {
-                    points = OrthogonalRouter.routeSelfLoop(rect: rect, start: start, startSide: c.source.side, end: end, endSide: c.target.side)
+                    points = OrthogonalRouter.routeSelfLoop(rect: rect, start: start, startSide: sides.source, end: end, endSide: sides.target)
                 }
             } else {
                 switch c.routing {
@@ -126,9 +130,9 @@ public enum ConnectionResolver {
                         .map { RoutingObstacle(id: $0.0, rect: $0.1) }
                     let request = RoutingRequest(
                         start: start,
-                        startSide: c.source.side,
+                        startSide: sides.source,
                         end: end,
-                        endSide: c.target.side,
+                        endSide: sides.target,
                         obstacles: obstacles
                     )
                     points = OrthogonalRouter.route(request)
@@ -142,8 +146,8 @@ public enum ConnectionResolver {
                 startPoint: start,
                 endPoint: end,
                 points: points,
-                sourceSide: c.source.side,
-                targetSide: c.target.side
+                sourceSide: sides.source,
+                targetSide: sides.target
             )
         }
         return result
@@ -161,6 +165,43 @@ public enum ConnectionResolver {
         case .nearEnd:
             return PolylineMath.pointAlong(resolved.points, distance: max(0, total - near))
         }
+    }
+
+    // MARK: - Automatic side selection (D20 part 2)
+
+    /// 实际生效的连接边：
+    /// - 自动优化连接线（非自环）根据两个形状的相对方向自动选择所在边；
+    /// - 手工折线 / 自环保持端点记录的边不变（用户手工控制）。
+    private static func effectiveSides(for connector: ConnectorObject, frames: [UUID: CGRect]) -> (source: PortSide, target: PortSide) {
+        let stored = (connector.source.side, connector.target.side)
+        guard !connector.isSelfLoop, connector.routing.isAuto,
+              let sf = frames[connector.source.objectID], let tf = frames[connector.target.objectID] else {
+            return stored
+        }
+        return (facingSide(from: sf, to: tf), facingSide(from: tf, to: sf))
+    }
+
+    /// 形状 `rect` 面对 `other` 的那条边：
+    /// 若两矩形在水平方向有重叠（上下关系明确）→ 选 下/上 边；
+    /// 若在垂直方向有重叠（左右关系明确）→ 选 右/左 边；
+    /// 对角无重叠时按宽高归一化后的中心偏移取较大的方向。
+    private static func facingSide(from rect: CGRect, to other: CGRect) -> PortSide {
+        let dx = other.midX - rect.midX
+        let dy = other.midY - rect.midY
+        let horizontalOverlap = rect.minX <= other.maxX && other.minX <= rect.maxX
+        let verticalOverlap = rect.minY <= other.maxY && other.minY <= rect.maxY
+        if horizontalOverlap && !verticalOverlap {
+            return dy >= 0 ? .bottom : .top
+        }
+        if verticalOverlap && !horizontalOverlap {
+            return dx >= 0 ? .right : .left
+        }
+        let nx = dx / max(rect.width / 2, 0.001)
+        let ny = dy / max(rect.height / 2, 0.001)
+        if abs(nx) >= abs(ny) {
+            return nx >= 0 ? .right : .left
+        }
+        return ny >= 0 ? .bottom : .top
     }
 
     /// Suggest which side of `rect` faces `point` (used when creating a connector by dragging).

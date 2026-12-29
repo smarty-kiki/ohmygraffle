@@ -90,6 +90,7 @@ final class CanvasNSView: NSView {
     /// 按住 D（D 模式）：点击画布在该位置创建形状并连线，松开回到选择模式。
     private var duplicateKeyHeld = false
     private var duplicatedOnMouseDown = false
+    private var doubleClickHandled = false
     private var addToSelection = false
     private var mouseDownPoint: CGPoint?
     private var didDrag = false
@@ -768,9 +769,11 @@ final class CanvasNSView: NSView {
         if event.clickCount == 2 {
             drag = .none
             model.snapGuides = []
+            doubleClickHandled = true
             handleDoubleTap(at: vp)
             return
         }
+        doubleClickHandled = false
         if model.textEditTarget != nil {
             model.commitTextEditing()
         }
@@ -809,7 +812,12 @@ final class CanvasNSView: NSView {
         guard let model else { return }
         let vp = convert(event.locationInWindow, from: nil)
         let cp = toCanvas(vp)
-        if didDrag {
+        if doubleClickHandled {
+            // 双击的抬起不再当成普通点击（否则会立刻 commit 掉刚进入的文字编辑，造成闪一下）
+            doubleClickHandled = false
+            drag = .none
+            model.snapGuides = []
+        } else if didDrag {
             endDrag(at: vp, canvasPoint: cp, cancelled: false)
         } else if duplicatedOnMouseDown {
             // 按住 D 点击已触发复制：保持新副本选中，不再把选中切回原对象

@@ -113,6 +113,7 @@ struct DocumentScreen: View {
             if let target = model.textEditTarget {
                 VStack {
                     TextEditOverlay(model: model, target: target)
+                        .frame(maxWidth: 440)
                     Spacer()
                 }
                 .padding(.horizontal, 12)
@@ -135,9 +136,17 @@ struct DocumentScreen: View {
 
     @ToolbarContentBuilder
     private var toolbarContent: some ToolbarContent {
-        // 五个工具模式（选择 / 形状 / 连接线 / 文字 / 抓手）：放在顶部工具栏居中位置
-        ToolbarItem(placement: .principal) {
-            ToolModeBar(model: model)
+        // 五个工具模式（选择 / 形状 / 连接线 / 文字 / 抓手）：放在顶部工具栏居中位置。
+        // 去掉系统给工具栏项套的外层大胶囊，只显示五个圆角按钮本身。
+        if #available(macOS 26.0, *) {
+            ToolbarItem(placement: .principal) {
+                ToolModeBar(model: model)
+            }
+            .sharedBackgroundVisibility(.hidden)
+        } else {
+            ToolbarItem(placement: .principal) {
+                ToolModeBar(model: model)
+            }
         }
 
         ToolbarItemGroup(placement: .navigation) {
