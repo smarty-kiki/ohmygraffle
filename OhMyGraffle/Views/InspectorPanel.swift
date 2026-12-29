@@ -89,6 +89,9 @@ struct InspectorPanel: View {
     @Bindable var model: EditorModel
     @State private var selectedType: InspectorElementType?
 
+    /// 顶部标题 / type tabs 区域固定高度，切换单选、复选、未选中时高度不变。
+    private let headerAreaHeight: CGFloat = 56
+
     private var singleShape: ShapeObject? {
         let shapes = model.selectedShapes
         return shapes.count == 1 ? shapes[0] : nil
@@ -118,9 +121,9 @@ struct InspectorPanel: View {
         // 顶部标题 / type tabs 固定不动，不随内容滚动；滚动只发生在 tab 以下的区域。
         VStack(alignment: .leading, spacing: 0) {
             headerArea
+                .frame(maxWidth: .infinity, minHeight: headerAreaHeight, maxHeight: headerAreaHeight, alignment: .leading)
                 .padding(.horizontal, 14)
-                .padding(.top, 12)
-                .padding(.bottom, 10)
+                .padding(.vertical, 10)
 
             Divider()
                 .opacity(0.6)
@@ -154,12 +157,11 @@ struct InspectorPanel: View {
             VStack(alignment: .leading, spacing: 4) {
                 Text("下一步可执行的操作")
                     .font(.title3.weight(.semibold))
-                Text("在画布上选择一个或多个元素，这里会列出下一步可以执行的操作。")
+                Text("选择元素后，这里会显示下一步可执行的操作。")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
+                    .lineLimit(1)
             }
-            .padding(.top, 2)
         } else if isSingleSelection {
             HStack(spacing: 8) {
                 Image(systemName: singleSelectionType?.symbol ?? "cursorarrow")
@@ -168,11 +170,9 @@ struct InspectorPanel: View {
                 Text(singleTitle)
                     .font(.title3.weight(.semibold))
             }
-            .padding(.top, 2)
             .accessibilityElement(children: .combine)
         } else {
             typeTabs
-                .padding(.top, 2)
         }
     }
 
