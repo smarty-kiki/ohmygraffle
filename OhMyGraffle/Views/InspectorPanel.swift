@@ -125,9 +125,6 @@ struct InspectorPanel: View {
                 .padding(.horizontal, 14)
                 .padding(.vertical, 6)
 
-            Divider()
-                .opacity(0.6)
-
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
                     if model.selection.isEmpty {
