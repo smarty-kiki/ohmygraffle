@@ -1455,7 +1455,7 @@ final class CanvasNSView: NSView {
         case .cut: model.cutSelection()
         case .paste: model.pasteFromPasteboard(at: lastClickCanvasPoint)
         case .selectAll: model.selectAll()
-        case .group: model.groupSelection()
+        case .group: model.groupShapeLikeSelection()
         case .ungroup: model.ungroupSelection()
         case .zoomIn: model.zoomIn()
         case .zoomOut: model.zoomOut()
@@ -1553,10 +1553,16 @@ final class CanvasNSView: NSView {
             addWithShortcut("复制", command: .copy, .copy)
             addWithShortcut("剪切", command: .cut, .cut)
             addWithShortcut("删除", command: .delete, .delete)
-            separator()
-            addWithShortcut("创建分组", command: .group, .group)
-            if model.canUngroup {
-                addWithShortcut("解散分组", command: .ungroup, .ungroup)
+            let canCreateGroup = model.shapeLikeSelectionCount >= 2
+            let canUngroupGroup = model.selection.count == 1 && model.selectedGroups.count == 1
+            if canCreateGroup || canUngroupGroup {
+                separator()
+                if canCreateGroup {
+                    addWithShortcut("创建分组", command: .group, .group)
+                }
+                if canUngroupGroup {
+                    addWithShortcut("解散分组", command: .ungroup, .ungroup)
+                }
             }
         } else {
             addWithShortcut("粘贴", command: .paste, .paste, enabled: model.canPaste)
@@ -1585,7 +1591,7 @@ final class CanvasNSView: NSView {
         case .delete:
             model.deleteSelection()
         case .group:
-            model.groupSelection()
+            model.groupShapeLikeSelection()
         case .ungroup:
             model.ungroupSelection()
         case .paste:
