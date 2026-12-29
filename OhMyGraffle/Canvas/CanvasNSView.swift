@@ -90,6 +90,8 @@ final class CanvasNSView: NSView {
     /// 按住 D（D 模式）：点击画布在该位置创建形状并连线，松开回到选择模式。
     private var duplicateKeyHeld = false
     private var duplicatedOnMouseDown = false
+    /// Shift 点击加选已在 mouseDown 处理：mouseUp 时不再重复切换。
+    private var selectionToggledOnMouseDown = false
     private var doubleClickHandled = false
     private var addToSelection = false
     private var mouseDownPoint: CGPoint?
@@ -197,6 +199,15 @@ final class CanvasNSView: NSView {
         case .toolHand: return .hand
         default: return .select
         }
+    }
+
+    /// 形状模式下按 ↑ ↓ 循环切换形状种类。
+    private func cycleShapeKind(delta: Int, model: EditorModel) {
+        let kinds = ShapeToolKind.allCases
+        guard !kinds.isEmpty else { return }
+        let current = kinds.firstIndex(of: model.shapeToolKind) ?? 0
+        let next = ((current + delta) % kinds.count + kinds.count) % kinds.count
+        model.shapeToolKind = kinds[next]
     }
 
     /// 松开 / 失焦 / 开始编辑时，还原按住式快捷键的临时状态。
@@ -782,6 +793,7 @@ final class CanvasNSView: NSView {
         mouseDownPoint = vp
         didDrag = false
         duplicatedOnMouseDown = false
+        selectionToggledOnMouseDown = false
         addToSelection = event.modifierFlags.contains(.shift)
         updateReadout(toCanvas(vp))
         if duplicateKeyHeld {
@@ -825,6 +837,10 @@ final class CanvasNSView: NSView {
             // 按住 D 点击已触发复制：保持新副本选中，不再把选中切回原对象
             drag = .none
             model.snapGuides = []
+        } else if selectionToggledOnMouseDown {
+            // Shift 点击加选已在 mouseDown 处理，抬起时不再重复切换（否则会加选又取消）
+            drag = .none
+            model.snapGuides = []
         } else {
             drag = .none
             model.snapGuides = []
@@ -833,6 +849,7 @@ final class CanvasNSView: NSView {
         mouseDownPoint = nil
         didDrag = false
         duplicatedOnMouseDown = false
+        selectionToggledOnMouseDown = false
         needsDisplay = true
     }
 
@@ -896,6 +913,7 @@ final class CanvasNSView: NSView {
                 }
                 if addToSelection {
                     model.select(id, toggle: true)
+                    selectionToggledOnMouseDown = true
                     drag = .none
                     return
                 }
@@ -908,6 +926,7 @@ final class CanvasNSView: NSView {
             case .connector(let id):
                 if addToSelection {
                     model.select(id, toggle: true)
+                    selectionToggledOnMouseDown = true
                 } else if !model.selection.contains(id) {
                     model.select(id)
                 }
@@ -1204,13 +1223,30 @@ final class CanvasNSView: NSView {
         guard let model else { super.keyDown(with: event); return }
         if model.textEditTarget != nil { super.keyDown(with: event); return }
         let key = ShortcutKey.from(event: event)
+        // 形状模式（含按住 D）：↑/↓ 切换要绘制的形状种类，而不是移动选中对象。
+        if model.tool == .shape, key.modifiers.isEmpty, key.input == "up" || key.input == "down" {
+            model.stepShapeToolKind(by: key.input == "up" ? -1 : 1)
+            needsDisplay = true
+            return
+        }
         if key.modifiers.isEmpty {
             switch key.input {
             case "up":
+                if model.tool == .shape {
+                    // 形状模式下：↑ ↓ 切换要绘制的形状种类
+                    cycleShapeKind(delta: -1, model: model)
+                    needsDisplay = true
+                    return
+                }
                 model.nudgeSelection(dx: 0, dy: -EditorModel.nudgeStep)
                 needsDisplay = true
                 return
             case "down":
+                if model.tool == .shape {
+                    cycleShapeKind(delta: 1, model: model)
+                    needsDisplay = true
+                    return
+                }
                 model.nudgeSelection(dx: 0, dy: EditorModel.nudgeStep)
                 needsDisplay = true
                 return
@@ -1249,10 +1285,12 @@ final class CanvasNSView: NSView {
             }
             // D 模式就是「形状」模式的一种：按住 D 时顶部「形状」高亮，
             // 点击画布在该位置创建形状（复制选中形状样式并连线），松开回到选择模式。
+            // 每次按下 D 都从第一个形状（矩形）开始；按住 D 时按 ↑/↓ 可切换形状种类。
             if key.modifiers.isEmpty, command == .duplicate {
                 if !event.isARepeat {
                     duplicateKeyHeld = true
                     model.tool = .shape
+                    model.resetShapeToolKind()
                 }
                 needsDisplay = true
                 return
@@ -1277,6 +1315,7 @@ final class CanvasNSView: NSView {
             if duplicateKeyHeld {
                 duplicateKeyHeld = false
                 model.tool = .select
+                model.resetShapeToolKind()
             }
             return
         }

@@ -460,54 +460,80 @@ struct ToolModeBar: View {
     var body: some View {
         HStack(spacing: 2) {
             ForEach(ToolMode.allCases) { mode in
-                Button {
-                    model.tool = mode
-                } label: {
-                    HStack(spacing: 4) {
-                        Image(systemName: mode.symbol)
-                            .font(.system(size: 13))
-                        Text(mode.title)
-                            .font(.system(size: 12))
-                    }
-                    .padding(.horizontal, 8)
-                    .frame(height: 28)
-                    .foregroundStyle(model.tool == mode ? Color.accentColor : Color.primary)
-                    .background(
-                        model.tool == mode ? Color.accentColor.opacity(0.16) : Color.clear,
-                        in: RoundedRectangle(cornerRadius: 6)
-                    )
+                if mode == .shape {
+                    shapeModeButton
+                } else {
+                    modeButton(mode)
                 }
-                .buttonStyle(.plain)
-                .help(mode.title)
-                .accessibilityLabel(mode.title)
-            }
-
-            if model.tool == .shape {
-                Divider()
-                    .frame(height: 16)
-                    .padding(.horizontal, 2)
-                Menu {
-                    ForEach(ShapeToolKind.allCases) { kind in
-                        Button {
-                            model.shapeToolKind = kind
-                        } label: {
-                            Label(kind.title, systemImage: kind.symbol)
-                        }
-                    }
-                } label: {
-                    HStack(spacing: 4) {
-                        Image(systemName: model.shapeToolKind.symbol)
-                        Text(model.shapeToolKind.title)
-                    }
-                    .font(.system(size: 12))
-                    .padding(.horizontal, 6)
-                    .frame(height: 28)
-                }
-                .menuStyle(.borderlessButton)
-                .fixedSize()
-                .help("选择要绘制的形状")
             }
         }
         .fixedSize()
+    }
+
+    private func modeButton(_ mode: ToolMode) -> some View {
+        Button {
+            model.tool = mode
+        } label: {
+            modeLabel(title: mode.title, symbol: mode.symbol, active: model.tool == mode)
+        }
+        .buttonStyle(.plain)
+        .help(mode.title)
+        .accessibilityLabel(mode.title)
+    }
+
+    /// 形状模式按钮与形状种类选择合二为一：
+    /// 未处于形状模式时点击进入形状模式；已处于形状模式时再次点击弹出形状种类菜单。
+    @ViewBuilder
+    private var shapeModeButton: some View {
+        if model.tool == .shape {
+            Menu {
+                ForEach(ShapeToolKind.allCases) { kind in
+                    Button {
+                        model.shapeToolKind = kind
+                        model.tool = .shape
+                    } label: {
+                        Label(kind.title, systemImage: kind.symbol)
+                    }
+                }
+            } label: {
+                modeLabel(title: "形状", symbol: model.shapeToolKind.symbol, active: true, showsChevron: true)
+            }
+            .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
+            .fixedSize()
+            .help("形状模式：当前「\(model.shapeToolKind.title)」；再次点击切换形状种类（也可按 ↑ ↓ 切换）")
+            .accessibilityLabel("形状")
+        } else {
+            Button {
+                model.tool = .shape
+            } label: {
+                modeLabel(title: "形状", symbol: "square.on.square", active: false)
+            }
+            .buttonStyle(.plain)
+            .help("形状模式")
+            .accessibilityLabel("形状")
+        }
+    }
+
+    private func modeLabel(title: String, symbol: String, active: Bool, showsChevron: Bool = false) -> some View {
+        HStack(spacing: 4) {
+            Image(systemName: symbol)
+                .font(.system(size: 13))
+            Text(title)
+                .font(.system(size: 12))
+            if showsChevron {
+                // 形状模式下的上下箭头：提示可用 ↑ ↓ 切换形状种类（点击也可弹出种类菜单）
+                Image(systemName: "chevron.up.chevron.down")
+                    .font(.system(size: 8, weight: .semibold))
+                    .opacity(0.75)
+            }
+        }
+        .padding(.horizontal, 8)
+        .frame(height: 28)
+        .foregroundStyle(active ? Color.accentColor : Color.primary)
+        .background(
+            active ? Color.accentColor.opacity(0.16) : Color.clear,
+            in: RoundedRectangle(cornerRadius: 6)
+        )
     }
 }

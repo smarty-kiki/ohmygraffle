@@ -132,12 +132,47 @@ final class EditorModel {
 
     // MARK: Selection & tools
 
-    var selection: Set<UUID> = []
+    var selection: Set<UUID> = [] {
+        didSet {
+            guard oldValue != selection else { return }
+            // 维护选择顺序：最后选中的排在末尾（D 模式多选时以最后选中的形状为基准）。
+            selectionOrder.removeAll { !selection.contains($0) }
+            let added = selection.subtracting(oldValue)
+            if !added.isEmpty {
+                selectionOrder.append(contentsOf: added)
+            }
+        }
+    }
+    /// 选择顺序（最近选中的在末尾）。
+    private(set) var selectionOrder: [UUID] = []
     var selectedWaypoint: WaypointRef?
-    var tool: ToolMode = .select
+    var tool: ToolMode = .select {
+        didSet {
+            // 不记录上次使用的形状：进入 / 离开形状模式时都回到第一个形状。
+            guard oldValue != tool else { return }
+            if oldValue == .shape || tool == .shape {
+                resetShapeToolKind()
+            }
+        }
+    }
     var shapeToolKind: ShapeToolKind = .rectangle
     /// F2/F4：已进入的分组（外层 → 内层）。
     var groupStack: [UUID] = []
+
+    /// 形状模式下按 ↑/↓ 在形状之间切换（首尾循环）。
+    func stepShapeToolKind(by delta: Int) {
+        let all = ShapeToolKind.allCases
+        guard !all.isEmpty, let index = all.firstIndex(of: shapeToolKind) else { return }
+        let next = ((index + delta) % all.count + all.count) % all.count
+        shapeToolKind = all[next]
+    }
+
+    /// 回到第一个形状（矩形）。
+    func resetShapeToolKind() {
+        if let first = ShapeToolKind.allCases.first {
+            shapeToolKind = first
+        }
+    }
 
     // MARK: Text editing
 
@@ -352,9 +387,11 @@ final class EditorModel {
     }
 
     /// 按住 D 时点击画布（OmniGraffle 的 D 模式）：在点击位置 `point` 创建一个形状。
-    /// - 若当前选中了形状：复制第一个选中形状的**样式与尺寸**放到该位置；并把所有选中的形状用连接线连到新形状。
-    /// - 若没有选中形状：创建默认矩形。
-    /// 新形状成为选中项（连续按住 D 继续点击可链式创建）。
+    /// - 形状种类取当前 `shapeToolKind`（每次按 D 都从第一个「矩形」开始，按住 D 用 ↑↓ 切换）。
+    /// - 若当前选中了形状且与目标种类**相同**：复制最后选中的那个形状的**样式与尺寸**放到该位置；
+    ///   若种类**不同**：只复制颜色、边线、阴影、透明度、文字样式等样式，尺寸用目标形状的默认尺寸。
+    /// - 若没有选中形状：创建目标种类的默认形状。
+    /// - 新形状与所有选中的形状用连接线相连，成为新的选中项（连续按住 D 继续点击可链式创建）。
     @discardableResult
     func duplicateClickCreate(at point: CGPoint) -> UUID? {
         let expanded: Set<UUID> = Set(selection.flatMap { id -> [UUID] in
@@ -363,18 +400,25 @@ final class EditorModel {
             return []
         })
         let orderedSelected = document.allShapes().map(\.id).filter { expanded.contains($0) }
-        let source = orderedSelected.first.flatMap { document.shape(withID: $0) }
+        let source = lastSelectedShape(fallbackID: orderedSelected.first)
         let newID = UUID()
-        let size = source?.frame.size ?? CGSize(width: 140, height: 64)
+        let targetKind = shapeToolKind.shapeKind
+        let sameKind = source?.kind == targetKind
+        let size: CGSize
+        if let source, sameKind {
+            size = source.frame.size
+        } else {
+            size = defaultShapeSize(for: targetKind)
+        }
         let frame = CGRect(x: point.x - size.width / 2, y: point.y - size.height / 2, width: size.width, height: size.height)
 
         var created = false
         perform("duplicate-click") { doc in
             let shape: ShapeObject
-            if let source {
+            if let source, sameKind {
                 shape = ShapeObject(
                     id: newID,
-                    kind: source.kind,
+                    kind: targetKind,
                     frame: frame,
                     text: "",
                     textStyle: source.textStyle,
@@ -387,8 +431,19 @@ final class EditorModel {
                     swimlaneHeaderSize: source.swimlaneHeaderSize,
                     swimlaneHeaderFill: source.swimlaneHeaderFill
                 )
+            } else if let source {
+                // 形状不同：只复制样式（颜色、边线、阴影、透明度、文字样式），不复制尺寸。
+                var s = ShapeObject.makeDefault(kind: targetKind, frame: frame)
+                s.id = newID
+                s.text = ""
+                s.textStyle = source.textStyle
+                s.fill = source.fill
+                s.stroke = source.stroke
+                s.shadow = source.shadow
+                s.opacity = source.opacity
+                shape = s
             } else {
-                var defaultShape = ShapeObject.makeDefault(kind: .rectangle, frame: frame)
+                var defaultShape = ShapeObject.makeDefault(kind: targetKind, frame: frame)
                 defaultShape.id = newID
                 shape = defaultShape
             }
@@ -403,6 +458,24 @@ final class EditorModel {
         selectedWaypoint = nil
         groupStack = []
         return newID
+    }
+
+    /// D 模式复制源：取最后选中的形状（多选时以最后选中的为准；分组取其内的最后一个子形状）。
+    private func lastSelectedShape(fallbackID: UUID?) -> ShapeObject? {
+        for id in selectionOrder.reversed() where selection.contains(id) {
+            if let shape = document.shape(withID: id) { return shape }
+            if document.group(withID: id) != nil {
+                let descendants = descendantShapeIDs(of: id)
+                if let last = descendants.last, let shape = document.shape(withID: last) { return shape }
+            }
+        }
+        return fallbackID.flatMap { document.shape(withID: $0) }
+    }
+
+    /// 未复制尺寸时（无选中 / 形状不同）新形状的默认尺寸。
+    private func defaultShapeSize(for kind: ShapeKind) -> CGSize {
+        if case .swimlane = kind { return CGSize(width: 280, height: 180) }
+        return CGSize(width: 140, height: 64)
     }
 
     func copySelection() {
