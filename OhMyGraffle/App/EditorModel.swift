@@ -766,6 +766,49 @@ final class EditorModel {
         perform("zorder") { doc in DocumentEditing.reorder(ids: ids, operation: operation, in: &doc) }
     }
 
+    /// 参与「对齐与分布 / 层级与组合」的形状类对象：形状（含文本、图片、泳道）与群组，不含连接线。
+    var selectedShapeLikeIDs: Set<UUID> {
+        Set(selectedShapes.map(\.id)).union(selectedGroups.map(\.id))
+    }
+
+    /// 形状类选中对象数量（连接线不计入）。
+    var shapeLikeSelectionCount: Int { selectedShapeLikeIDs.count }
+
+    /// 仅对选中的形状类对象执行对齐（连接线不参与）。
+    func alignShapeLikeSelection(_ mode: AlignMode) {
+        let ids = selectedShapeLikeIDs
+        guard ids.count >= 2 else { return }
+        perform("align") { doc in DocumentEditing.align(ids: ids, mode: mode, in: &doc) }
+    }
+
+    /// 仅对选中的形状类对象执行等距分布（至少 3 个；连接线不参与）。
+    func distributeShapeLikeSelection(_ axis: DistributeAxis) {
+        let ids = selectedShapeLikeIDs
+        guard ids.count >= 3 else { return }
+        perform("distribute") { doc in DocumentEditing.distribute(ids: ids, axis: axis, in: &doc) }
+    }
+
+    /// 仅调整选中的形状类对象的叠放层级（连接线不参与）。
+    func reorderShapeLikeSelection(_ operation: ZOrderOperation) {
+        let ids = selectedShapeLikeIDs
+        guard !ids.isEmpty else { return }
+        perform("zorder") { doc in DocumentEditing.reorder(ids: ids, operation: operation, in: &doc) }
+    }
+
+    /// 仅把选中的形状类对象创建为一个分组（连接线不参与）。
+    func groupShapeLikeSelection() {
+        let ids = DocumentEditing.topLevelSelection(selectedShapeLikeIDs, in: document)
+        guard !ids.isEmpty else { return }
+        var gid: UUID?
+        perform("group") { doc in
+            gid = DocumentEditing.groupGraphics(ids: ids, in: &doc)
+        }
+        if let gid {
+            selection = [gid]
+            groupStack.removeAll()
+        }
+    }
+
     private func selectedShapeIDSet() -> Set<UUID> {
         let direct = selection.filter { document.shape(withID: $0) != nil }
         return direct.isEmpty ? Set(editableShapeIDs) : Set(direct)

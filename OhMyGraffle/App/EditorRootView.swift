@@ -202,26 +202,6 @@ struct DocumentScreen: View {
                     Button { activeSheet = .search } label: { Label("搜索", systemImage: "magnifyingglass") }
                     Button { activeSheet = .export } label: { Label("导出 PNG…", systemImage: "photo.on.rectangle.angled") }
                 }
-                Section("对齐与分布") {
-                    Button { model.alignSelection(.left) } label: { Label("左对齐", systemImage: "align.horizontal.left") }
-                    Button { model.alignSelection(.centerX) } label: { Label("水平居中", systemImage: "align.horizontal.center") }
-                    Button { model.alignSelection(.right) } label: { Label("右对齐", systemImage: "align.horizontal.right") }
-                    Button { model.alignSelection(.top) } label: { Label("顶对齐", systemImage: "align.vertical.top") }
-                    Button { model.alignSelection(.centerY) } label: { Label("垂直居中", systemImage: "align.vertical.center") }
-                    Button { model.alignSelection(.bottom) } label: { Label("底对齐", systemImage: "align.vertical.bottom") }
-                    Button { model.distributeSelection(.horizontal) } label: { Label("水平等距分布", systemImage: "distribute.horizontal.center") }
-                    Button { model.distributeSelection(.vertical) } label: { Label("垂直等距分布", systemImage: "distribute.vertical.center") }
-                }
-                Section("层级与组合") {
-                    Button { model.reorderSelection(.bringToFront) } label: { Label("置顶", systemImage: "square.3.layers.3d.top.filled") }
-                    Button { model.reorderSelection(.bringForward) } label: { Label("上移一层", systemImage: "arrow.up.square") }
-                    Button { model.reorderSelection(.sendBackward) } label: { Label("下移一层", systemImage: "arrow.down.square") }
-                    Button { model.reorderSelection(.sendToBack) } label: { Label("置底", systemImage: "square.3.layers.3d.bottom.filled") }
-                    Button { model.groupSelection() } label: { Label("创建分组", systemImage: "square.on.square.dashed") }
-                    if model.canUngroup {
-                        Button { model.ungroupSelection() } label: { Label("解散分组", systemImage: "square.on.square") }
-                    }
-                }
                 Section("自动布局") {
                     Button { model.autoLayoutHierarchical(direction: .topToBottom) } label: { Label("层级自动布局（向下）", systemImage: "square.grid.3x3.topleft.filled") }
                     Button { model.autoLayoutHierarchical(direction: .leftToRight) } label: { Label("层级自动布局（向右）", systemImage: "square.grid.3x3.topleft.filled") }

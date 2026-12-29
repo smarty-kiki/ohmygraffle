@@ -263,9 +263,19 @@ struct InspectorPanel: View {
         }
     }
 
+    /// 是否显示「对齐与分布」「层级与组合」：仅多选的「全部」tab，且至少选中 2 个形状类对象（形状 / 文本 / 图像 / 群组，不含连接线）。
+    private var showsShapeOperations: Bool {
+        !isSingleSelection && selectedType == nil && model.shapeLikeSelectionCount >= 2
+    }
+
     /// “全部” tab / 单选：保持原有内容与逻辑。
     @ViewBuilder
     private var allSectionsContent: some View {
+        if showsShapeOperations {
+            alignmentAndDistributionSection
+            layerAndGroupingSection
+        }
+
         if let shape = singleShape {
             shapeSections(shape)
         } else if let template = model.editableShapeIDs.first.flatMap({ model.document.shape(withID: $0) }) {
@@ -308,6 +318,95 @@ struct InspectorPanel: View {
                 }
             }
         }
+    }
+
+    // MARK: 对齐与分布 / 层级与组合（仅多选“全部” tab）
+
+    @ViewBuilder
+    private var alignmentAndDistributionSection: some View {
+        let canDistribute = model.shapeLikeSelectionCount >= 3
+        actionSection("对齐与分布", symbol: "align.horizontal.left", hint: "对齐所选形状，或让它们的间距均匀") {
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 4) {
+                    compactIconButton("align.horizontal.left", title: "左对齐") { model.alignShapeLikeSelection(.left) }
+                    compactIconButton("align.horizontal.center", title: "水平居中") { model.alignShapeLikeSelection(.centerX) }
+                    compactIconButton("align.horizontal.right", title: "右对齐") { model.alignShapeLikeSelection(.right) }
+                    compactIconButton("align.vertical.top", title: "顶对齐") { model.alignShapeLikeSelection(.top) }
+                    compactIconButton("align.vertical.center", title: "垂直居中") { model.alignShapeLikeSelection(.centerY) }
+                    compactIconButton("align.vertical.bottom", title: "底对齐") { model.alignShapeLikeSelection(.bottom) }
+                }
+                HStack(spacing: 6) {
+                    Button {
+                        model.distributeShapeLikeSelection(.horizontal)
+                    } label: {
+                        Label("水平等距分布", systemImage: "distribute.horizontal.center")
+                            .frame(maxWidth: .infinity)
+                    }
+                    Button {
+                        model.distributeShapeLikeSelection(.vertical)
+                    } label: {
+                        Label("垂直等距分布", systemImage: "distribute.vertical.center")
+                            .frame(maxWidth: .infinity)
+                    }
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .font(.caption)
+                .disabled(!canDistribute)
+
+                if !canDistribute {
+                    Text("等距分布需要至少 3 个形状。")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var layerAndGroupingSection: some View {
+        actionSection("层级与组合", symbol: "square.3.layers.3d", hint: "调整叠放顺序，或将所选形状创建 / 解散分组") {
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 4) {
+                    compactIconButton("square.3.layers.3d.top.filled", title: "置顶") { model.reorderShapeLikeSelection(.bringToFront) }
+                    compactIconButton("arrow.up.square", title: "上移一层") { model.reorderShapeLikeSelection(.bringForward) }
+                    compactIconButton("arrow.down.square", title: "下移一层") { model.reorderShapeLikeSelection(.sendBackward) }
+                    compactIconButton("square.3.layers.3d.bottom.filled", title: "置底") { model.reorderShapeLikeSelection(.sendToBack) }
+                }
+                HStack(spacing: 6) {
+                    Button {
+                        model.groupShapeLikeSelection()
+                    } label: {
+                        Label("创建分组", systemImage: "square.on.square.dashed")
+                            .frame(maxWidth: .infinity)
+                    }
+                    if model.canUngroup {
+                        Button {
+                            model.ungroupSelection()
+                        } label: {
+                            Label("解散分组", systemImage: "square.on.square")
+                                .frame(maxWidth: .infinity)
+                        }
+                    }
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .font(.caption)
+            }
+        }
+    }
+
+    private func compactIconButton(_ symbol: String, title: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: 13, weight: .medium))
+                .frame(maxWidth: .infinity, minHeight: 26)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.bordered)
+        .controlSize(.small)
+        .help(title)
+        .accessibilityLabel(title)
     }
 
     // MARK: Type grouping
