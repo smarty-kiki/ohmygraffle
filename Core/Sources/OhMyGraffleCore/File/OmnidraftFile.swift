@@ -18,7 +18,7 @@ public enum OmnidraftError: Error, Equatable, LocalizedError {
 /// 单文件 JSON：`{ "format": "ohmygraffle.omnidraft", "version": 1, "document": { ... } }`
 public enum OmnidraftFile {
     public static let fileExtension = "graffle"
-    public static let utiIdentifier = "com.ohmygraffle.graffle"
+    public static let utiIdentifier = "com.omnigroup.omnigraffle.graffle"
     public static let formatIdentifier = "ohmygraffle.omnidraft"
     public static let currentVersion = 1
 
