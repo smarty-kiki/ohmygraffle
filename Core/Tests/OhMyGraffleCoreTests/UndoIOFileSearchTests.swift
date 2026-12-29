@@ -650,50 +650,74 @@ final class UndoIOFileSearchTests: XCTestCase {
         XCTAssertEqual(try OmnidraftFile.decode(data), document)
     }
 
-    // MARK: Determinism
+    // MARK: OmniGraffle-compatible package
 
-    func testEncodeIsDeterministicPrettyAndSorted() throws {
+    func testEncodeProducesOmniGraffleZipPackage() throws {
         let document = makeRichDocument()
-        let first = try OmnidraftFile.encode(document)
-        let second = try OmnidraftFile.encode(document)
-        XCTAssertEqual(first, second, "Two encodes of the same document must be byte-identical")
+        let data = try OmnidraftFile.encode(document)
+        // ZIP magic "PK\u{03}\u{04}".
+        XCTAssertEqual(Array(data.prefix(4)), [0x50, 0x4B, 0x03, 0x04])
 
-        // Decoding and re-encoding yields the same bytes.
-        XCTAssertEqual(try OmnidraftFile.encode(try OmnidraftFile.decode(first)), first)
+        let entries = try ZipArchive.unarchive(data)
+        let byName = Dictionary(uniqueKeysWithValues: entries.map { ($0.name, $0.data) })
+        let plistData = try XCTUnwrap(byName["data.plist"], "Package must contain data.plist")
+        XCTAssertNotNil(byName["preview.jpeg"], "Package must contain preview.jpeg")
+        XCTAssertNotNil(byName["ohmygraffle.json"], "Package must carry the lossless snapshot entry")
 
-        let text = String(decoding: first, as: UTF8.self)
-        XCTAssertTrue(text.contains("\n"), "Output should be pretty printed")
+        let root = try XCTUnwrap(PropertyListSerialization.propertyList(from: plistData, options: [], format: nil) as? [String: Any])
+        XCTAssertEqual(root["FileType"] as? String, "zipped")
+        XCTAssertEqual(root["GraphDocumentVersion"] as? Int, 16)
+        XCTAssertNotNil(root["ApplicationVersion"] as? [String])
+        let sheets = try XCTUnwrap(root["Sheets"] as? [[String: Any]])
+        XCTAssertEqual(sheets.count, 1)
+        let sheet = sheets[0]
+        XCTAssertNotNil(sheet["CanvasSize"] as? String)
+        XCTAssertNotNil(sheet["CanvasDimensionsOrigin"] as? String)
+        let layers = try XCTUnwrap(sheet["Layers"] as? [[String: Any]])
+        XCTAssertEqual(layers.count, 1)
+        let graphics = try XCTUnwrap(sheet["GraphicsList"] as? [[String: Any]])
+        XCTAssertFalse(graphics.isEmpty)
+        let classes = Set(graphics.compactMap { $0["Class"] as? String })
+        XCTAssertTrue(classes.contains("ShapedGraphic"))
+        XCTAssertTrue(classes.contains("LineGraphic"))
 
-        // Sorted keys at the top level (indent 2): "document" < "format" < "version".
-        // (Nested keys such as document.version are indented deeper and must not be counted.)
-        let topLevelKeys: [String] = text
-            .split(separator: "\n")
-            .filter { $0.hasPrefix("  \"") }
-            .compactMap { line in
-                let rest = line.dropFirst(3) // two spaces + opening quote
-                guard let end = rest.firstIndex(of: "\"") else { return nil }
-                return String(rest[..<end])
-            }
-        XCTAssertEqual(topLevelKeys, ["document", "format", "version"])
+        // Re-decoding our own file (via snapshot) is lossless.
+        XCTAssertEqual(try OmnidraftFile.decode(data), document)
 
-        let object = try XCTUnwrap(JSONSerialization.jsonObject(with: first) as? [String: Any])
-        XCTAssertEqual(object["format"] as? String, OmnidraftFile.formatIdentifier)
-        XCTAssertEqual(object["version"] as? Int, OmnidraftFile.currentVersion)
-        XCTAssertNotNil(object["document"])
+        // Re-decoding a stripped package (no snapshot) semantically parses data.plist.
+        let stripped = ZipArchive.archive(entries: entries.filter { $0.name != "ohmygraffle.json" })
+        let imported = try OmnidraftFile.decode(stripped)
+        XCTAssertFalse(imported.allShapes().isEmpty)
+        XCTAssertFalse(imported.allConnectors().isEmpty)
+        XCTAssertTrue(imported.allShapes().contains { $0.kind == .diamond })
+        XCTAssertTrue(imported.allShapes().contains { $0.kind == .roundedRectangle })
+        XCTAssertTrue(imported.allShapes().contains { $0.kind == .textBlock })
+        XCTAssertTrue(imported.allShapes().contains { $0.kind == .image && $0.imageData != nil })
     }
 
     // MARK: Error handling
 
-    /// Encode a rich document, mutate the top-level container object, serialize again.
-    private func mutatedContainerData(_ mutate: (inout [String: Any]) -> Void) throws -> Data {
-        let data = try OmnidraftFile.encode(makeRichDocument())
-        var object = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+    /// Build a legacy ohmygraffle JSON container (`{format, version, document}`), optional mutation.
+    private func legacyContainerData(_ mutate: (inout [String: Any]) -> Void = { _ in }) throws -> Data {
+        let document = makeRichDocument()
+        let encodedDocument = try JSONEncoder().encode(document)
+        let documentObject = try JSONSerialization.jsonObject(with: encodedDocument)
+        var object: [String: Any] = [
+            "format": OmnidraftFile.formatIdentifier,
+            "version": OmnidraftFile.currentVersion,
+            "document": documentObject
+        ]
         mutate(&object)
         return try JSONSerialization.data(withJSONObject: object)
     }
 
+    func testDecodeLegacyJSONContainerStillWorks() throws {
+        let data = try legacyContainerData()
+        XCTAssertEqual(try OmnidraftFile.decode(data), makeRichDocument())
+    }
+
     func testDecodeWrongFormatThrowsInvalidData() throws {
-        let data = try mutatedContainerData { $0["format"] = "com.example.other" }
+        let data = try legacyContainerData { $0["format"] = "com.example.other" }
         XCTAssertThrowsError(try OmnidraftFile.decode(data)) { error in
             XCTAssertEqual(error as? OmnidraftError, .invalidData("format=com.example.other"))
         }
@@ -701,14 +725,14 @@ final class UndoIOFileSearchTests: XCTestCase {
 
     func testDecodeFutureVersionThrowsUnsupportedVersion() throws {
         let future = OmnidraftFile.currentVersion + 3
-        let data = try mutatedContainerData { $0["version"] = future }
+        let data = try legacyContainerData { $0["version"] = future }
         XCTAssertThrowsError(try OmnidraftFile.decode(data)) { error in
             XCTAssertEqual(error as? OmnidraftError, .unsupportedVersion(future))
         }
     }
 
     func testDecodeNonPositiveVersionThrowsInvalidData() throws {
-        let data = try mutatedContainerData { $0["version"] = 0 }
+        let data = try legacyContainerData { $0["version"] = 0 }
         XCTAssertThrowsError(try OmnidraftFile.decode(data)) { error in
             XCTAssertEqual(error as? OmnidraftError, .invalidData("version=0"))
         }

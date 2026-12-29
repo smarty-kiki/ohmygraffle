@@ -1,6 +1,5 @@
 import SwiftUI
 import AppKit
-import UniformTypeIdentifiers
 import OhMyGraffleCore
 
 // MARK: - Root (connects FileDocument binding to EditorModel)
@@ -38,15 +37,12 @@ struct DocumentScreen: View {
 
     @State private var showInspector: Bool = true
     @State private var activeSheet: ActiveSheet?
-    @State private var showImageImporter = false
     @State private var toastTask: Task<Void, Never>?
 
     enum ActiveSheet: String, Identifiable {
         case layers, search, shortcuts, export
         var id: String { rawValue }
     }
-
-    static let iconNames = ["star.fill", "checkmark.circle.fill", "exclamationmark.triangle.fill", "flag.fill", "lightbulb.fill", "bell.fill", "heart.fill", "bolt.fill"]
 
     var body: some View {
         // SwiftUI 的根内容已经位于工具栏下方安全区；画布视图自身 clipsToBounds，不会画到工具栏后面。
@@ -56,9 +52,6 @@ struct DocumentScreen: View {
         .toolbarBackground(Color(nsColor: .windowBackgroundColor), for: .windowToolbar)
         .sheet(item: $activeSheet) { sheet in
             sheetContent(sheet)
-        }
-        .fileImporter(isPresented: $showImageImporter, allowedContentTypes: [.image]) { result in
-            handleImageImport(result)
         }
         .onChange(of: model.statusMessage) { _, newValue in
             scheduleStatusClear(newValue)
@@ -195,14 +188,6 @@ struct DocumentScreen: View {
 
         ToolbarItemGroup(placement: .primaryAction) {
             Button {
-                showImageImporter = true
-            } label: {
-                Image(systemName: "plus")
-            }
-            .help("插入图片")
-            .accessibilityLabel("插入图片")
-
-            Button {
                 withAnimation(.easeInOut(duration: 0.18)) {
                     showInspector.toggle()
                 }
@@ -322,76 +307,6 @@ struct DocumentScreen: View {
             }
         }
     }
-
-    // MARK: Insert helpers
-
-    private func insertShapeAtCenter(_ kind: ShapeKind) {
-        let center = CGPoint(x: model.visibleCanvasRect.midX, y: model.visibleCanvasRect.midY)
-        let size: CGSize
-        switch kind {
-        case .swimlane: size = CGSize(width: 300, height: 200)
-        case .textBlock: size = CGSize(width: 140, height: 36)
-        default: size = CGSize(width: 160, height: 72)
-        }
-        let rect = CGRect(x: center.x - size.width / 2, y: center.y - size.height / 2, width: size.width, height: size.height)
-        if let id = model.addShape(kind: kind, frame: rect), case .textBlock = kind {
-            model.beginTextEditing(shapeID: id)
-        }
-    }
-
-    private func insertIcon(_ name: String) {
-        let config = NSImage.SymbolConfiguration(pointSize: 88, weight: .regular)
-        guard let symbol = NSImage(systemSymbolName: name, accessibilityDescription: nil)?.withSymbolConfiguration(config) else { return }
-        let canvasSize = CGSize(width: 128, height: 128)
-        let image = NSImage(size: canvasSize)
-        image.lockFocus()
-        let drawRect = CGRect(
-            x: (canvasSize.width - symbol.size.width) / 2,
-            y: (canvasSize.height - symbol.size.height) / 2,
-            width: symbol.size.width,
-            height: symbol.size.height
-        )
-        symbol.draw(in: drawRect)
-        if let ctx = NSGraphicsContext.current?.cgContext {
-            ctx.setBlendMode(.sourceAtop)
-            ctx.setFillColor(NSColor.systemBlue.cgColor)
-            ctx.fill(CGRect(origin: .zero, size: canvasSize))
-            ctx.setBlendMode(.normal)
-        }
-        image.unlockFocus()
-        guard let tiff = image.tiffRepresentation,
-              let rep = NSBitmapImageRep(data: tiff),
-              let data = rep.representation(using: .png, properties: [:]) else { return }
-        let center = CGPoint(x: model.visibleCanvasRect.midX, y: model.visibleCanvasRect.midY)
-        model.addImage(data: data, frame: CGRect(x: center.x - 64, y: center.y - 64, width: 128, height: 128))
-    }
-
-    private func iconDisplayName(_ name: String) -> String {
-        switch name {
-        case "star.fill": return "星标"
-        case "checkmark.circle.fill": return "完成"
-        case "exclamationmark.triangle.fill": return "警告"
-        case "flag.fill": return "旗帜"
-        case "lightbulb.fill": return "想法"
-        case "bell.fill": return "提醒"
-        case "heart.fill": return "收藏"
-        case "bolt.fill": return "闪电"
-        default: return name
-        }
-    }
-
-    private func handleImageImport(_ result: Result<URL, Error>) {
-        guard case .success(let url) = result else { return }
-        let accessing = url.startAccessingSecurityScopedResource()
-        defer { if accessing { url.stopAccessingSecurityScopedResource() } }
-        guard let data = try? Data(contentsOf: url), let image = NSImage(data: data) else { return }
-        let maxSide: CGFloat = 240
-        let scale = min(1, maxSide / max(image.size.width, image.size.height))
-        let size = CGSize(width: max(40, image.size.width * scale), height: max(40, image.size.height * scale))
-        let center = CGPoint(x: model.visibleCanvasRect.midX, y: model.visibleCanvasRect.midY)
-        let rect = CGRect(x: center.x - size.width / 2, y: center.y - size.height / 2, width: size.width, height: size.height)
-        model.addImage(data: data, frame: rect)
-    }
 }
 
 // MARK: - Text editing overlay (D8 / E7)
@@ -445,9 +360,24 @@ struct TextEditOverlay: View {
 
 // MARK: - Tool mode bar (顶部工具栏居中，保留原图标 + 文字)
 
+extension ToolMode {
+    /// 五个模式对应的快捷键命令。
+    var shortcutCommand: ShortcutCommand {
+        switch self {
+        case .select: return .toolSelect
+        case .shape: return .toolShape
+        case .connector: return .toolConnector
+        case .text: return .toolText
+        case .hand: return .toolHand
+        }
+    }
+}
+
+/// 五个模式（选择 / 形状 / 连接线 / 文字 / 抓手）只能用快捷键「按住 → 进入 → 松开回到选择」切换。
+/// 鼠标点击按钮不会切换模式，而是弹出提示说明如何按住快捷键使用。
 struct ToolModeBar: View {
     @Bindable var model: EditorModel
-    @State private var showShapeMenu = false
+    @State private var showModeHint = false
 
     var body: some View {
         HStack(spacing: 2) {
@@ -460,29 +390,27 @@ struct ToolModeBar: View {
             }
         }
         .fixedSize()
+        .popover(isPresented: $showModeHint, arrowEdge: .bottom) {
+            modeHintPopover
+        }
     }
 
     private func modeButton(_ mode: ToolMode) -> some View {
         Button {
-            model.tool = mode
+            showModeHint.toggle()
         } label: {
             modeLabel(title: mode.title, symbol: mode.symbol, active: model.tool == mode)
         }
         .buttonStyle(.plain)
-        .help(mode.title)
+        .help("按住 \(shortcutDisplay(for: mode)) 使用「\(mode.title)」模式，松开回到选择模式")
         .accessibilityLabel(mode.title)
     }
 
-    /// 形状模式按钮与形状种类选择合二为一：
-    /// 未处于形状模式时点击进入形状模式；已处于形状模式时再次点击弹出形状种类列表。
-    /// 选中态使用与其它模式按钮完全一致的蓝色高亮（Button + plain 样式，避免 Menu 样式吞掉高亮）。
+    /// 形状模式按钮：与其它模式一样，点击不切换模式，只提示按住快捷键；
+    /// 按住快捷键进入形状模式后显示当前形状种类、蓝色高亮与上下箭头（↑ ↓ 切换种类）。
     private var shapeModeButton: some View {
         Button {
-            if model.tool == .shape {
-                showShapeMenu.toggle()
-            } else {
-                model.tool = .shape
-            }
+            showModeHint.toggle()
         } label: {
             modeLabel(
                 title: "形状",
@@ -493,46 +421,53 @@ struct ToolModeBar: View {
         }
         .buttonStyle(.plain)
         .help(model.tool == .shape
-              ? "形状模式：当前「\(model.shapeToolKind.title)」；再次点击选择形状种类（也可按 ↑ ↓ 切换）"
-              : "形状模式")
+              ? "形状模式：当前「\(model.shapeToolKind.title)」，按 ↑ ↓ 切换形状种类；松开快捷键回到选择模式"
+              : "按住 \(shortcutDisplay(for: .shape)) 使用形状模式（松开回到选择模式），形状模式下按 ↑ ↓ 切换种类")
         .accessibilityLabel("形状")
-        .popover(isPresented: $showShapeMenu, arrowEdge: .bottom) {
-            shapeKindMenu
-        }
     }
 
-    private var shapeKindMenu: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            ForEach(ShapeToolKind.allCases) { kind in
-                Button {
-                    model.shapeToolKind = kind
-                    model.tool = .shape
-                    showShapeMenu = false
-                } label: {
-                    HStack(spacing: 8) {
-                        Image(systemName: kind.symbol)
-                            .frame(width: 18)
-                        Text(kind.title)
-                        Spacer(minLength: 16)
-                        if kind == model.shapeToolKind {
-                            Image(systemName: "checkmark")
-                                .font(.caption.bold())
-                                .foregroundStyle(Color.accentColor)
-                        }
-                    }
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 5)
-                    .frame(width: 170, alignment: .leading)
-                    .contentShape(Rectangle())
-                    .background(
-                        kind == model.shapeToolKind ? Color.accentColor.opacity(0.12) : Color.clear,
-                        in: RoundedRectangle(cornerRadius: 5)
-                    )
-                }
-                .buttonStyle(.plain)
+    private var modeHintPopover: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 6) {
+                Image(systemName: "keyboard")
+                Text("按住快捷键使用模式")
+                    .font(.headline)
             }
+            VStack(alignment: .leading, spacing: 6) {
+                ForEach(ToolMode.allCases) { mode in
+                    HStack(spacing: 8) {
+                        Image(systemName: mode.symbol)
+                            .frame(width: 18)
+                        Text(mode.title)
+                        if mode == .shape {
+                            Text("按住后按 ↑ ↓ 切换形状")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        Spacer(minLength: 16)
+                        Text(shortcutDisplay(for: mode))
+                            .font(.system(size: 12, weight: .semibold, design: .monospaced))
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(Color.primary.opacity(0.08), in: RoundedRectangle(cornerRadius: 4))
+                    }
+                    .font(.system(size: 12))
+                    .foregroundStyle(mode == model.tool ? Color.accentColor : Color.primary)
+                }
+            }
+            Divider()
+            Text("按住快捷键进入对应模式，松开后回到选择模式。鼠标点击按钮不会切换模式。\n快捷键可在「⋯ › 快捷键设置…」中自定义。")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
         }
-        .padding(8)
+        .padding(12)
+        .frame(width: 300)
+    }
+
+    private func shortcutDisplay(for mode: ToolMode) -> String {
+        let key = model.shortcuts.key(for: mode.shortcutCommand)
+        return key.display.isEmpty ? "—" : key.display
     }
 
     private func modeLabel(title: String, symbol: String, active: Bool, showsChevron: Bool = false) -> some View {
@@ -542,7 +477,7 @@ struct ToolModeBar: View {
             Text(title)
                 .font(.system(size: 12))
             if showsChevron {
-                // 形状模式下的上下箭头：提示可用 ↑ ↓ 切换形状种类（点击也可弹出种类菜单）
+                // 形状模式下的上下箭头：提示可用 ↑ ↓ 切换形状种类
                 Image(systemName: "chevron.up.chevron.down")
                     .font(.system(size: 8, weight: .semibold))
                     .opacity(0.75)

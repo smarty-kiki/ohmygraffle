@@ -28,7 +28,7 @@
 │               ConnectionResolver(端口分配 + 折线解析 + E7 标签锚点)                                 │
 │  Layout/      LayoutEngine(H1 层级布局, H4 径向布局, H5 自动连线, H2 一键自动走线, H3 自动对齐)      │
 │  Editing/     DocumentEditing(增删改/复制/分组/对齐/分布/层级/图层树移动) UndoHistory(A6)          │
-│  File/        OmnidraftFile(.graffle JSON 编解码)                                               │
+│  File/        OmnidraftFile + OmniGraffleArchive + ZipArchive (.graffle 读写，兼容 OmniGraffle)   │
 │  Export/      DocumentRenderer(共享 CG/CoreText 渲染器) PNGRenderer(2x PNG 导出)                  │
 │  Search/      DocumentSearch(K4)                                                                 │
 └────────────────────────────────────────────────────────────────────────────────────────────────┘
@@ -59,7 +59,7 @@
 - 工具模式（I1）：选择、形状、连接线、文字、抓手；快捷键由 `ShortcutSettings` 管理并在 `performKeyEquivalent` / `keyDown` 中匹配（I4 可自定义，保存到 UserDefaults）。
 
 ### 文件与导出
-- `.graffle`：`OmnidraftFile.encode/decode`，单文件 JSON（容器含 format/version/document；后缀与 OmniGraffle 一致，内容为自有格式）。
+- `.graffle`：`OmnidraftFile.encode/decode`，OmniGraffle 兼容 ZIP 包：`data.plist`（二进制 plist）、`preview.jpeg`、可选 `image<N>.png`，另附 `ohmygraffle.json` 无损快照条目（OmniGraffle 忽略该条目）。解码顺序：快照 → OmniGraffle `data.plist` 尽力导入（不支持的类/属性忽略，取第一个 sheet 的全部图层图形）→ 旧版 JSON 容器兼容读取。
 - DocumentGroup 提供苹果标准文档体验（A4）：标准窗口标题栏（文件名与文档菜单/路径）、新建/打开/重命名/移动、自动保存。
 - PNG 导出（A2）：`PNGRenderer` 固定 2x；范围 = 全部内容裁切 / 仅选中；背景 = 透明 / 白。
 

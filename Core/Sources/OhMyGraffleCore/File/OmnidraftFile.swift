@@ -14,53 +14,118 @@ public enum OmnidraftError: Error, Equatable, LocalizedError {
     }
 }
 
-/// `.graffle` 原生文件格式（A1，与 OmniGraffle 同后缀；文件内容为本应用自己的 JSON 容器）。
-/// 单文件 JSON：`{ "format": "ohmygraffle.omnidraft", "version": 1, "document": { ... } }`
+/// `.graffle` 文件格式（与 OmniGraffle 兼容）。
+///
+/// 文件是一个 ZIP 包，包含 OmniGraffle 标准的 `data.plist`（二进制 plist）、`preview.jpeg` 预览图、
+/// 可选的内嵌图片 `image<N>.png`；此外附带一个 `ohmygraffle.json` 快照条目，用于让本应用的全部
+/// 自定义模型（图层、自动走线、标签、泳道等）无损往返。OmniGraffle 会忽略这个额外条目；
+/// 由 OmniGraffle 保存的文件没有该快照，则从 `data.plist` 尽力导入（不支持的属性/对象忽略）。
+/// 同时兼容旧版本 ohmygraffle 写出的纯 JSON 容器。
 public enum OmnidraftFile {
     public static let fileExtension = "graffle"
     public static let utiIdentifier = "com.omnigroup.omnigraffle.graffle"
     public static let formatIdentifier = "ohmygraffle.omnidraft"
     public static let currentVersion = 1
 
-    private struct Container: Codable {
+    private struct Snapshot: Codable {
         var format: String
         var version: Int
         var document: OmniDocument
     }
 
-    /// Encode a document to `.graffle` bytes (deterministic, human-readable JSON).
+    /// Encode a document to `.graffle` bytes (OmniGraffle-compatible ZIP package).
     public static func encode(_ document: OmniDocument) throws -> Data {
-        let container = Container(format: formatIdentifier, version: currentVersion, document: document)
+        let snapshot = Snapshot(format: formatIdentifier, version: currentVersion, document: document)
         let encoder = JSONEncoder()
-        // Sorted keys + pretty printing => byte-for-byte deterministic output.
-        encoder.outputFormatting = [.sortedKeys, .prettyPrinted]
-        return try encoder.encode(container)
+        encoder.outputFormatting = [.sortedKeys]
+        let snapshotData = try encoder.encode(snapshot)
+
+        var images: [String: Data] = [:]
+        let plistData = try OmniGraffleArchive.encodePlist(document: document, images: &images)
+
+        var entries: [ZipEntry] = [ZipEntry(name: OmniGraffleArchive.dataEntryName, data: plistData)]
+        if let preview = OmniGraffleArchive.previewJPEG(document: document) {
+            entries.append(ZipEntry(name: OmniGraffleArchive.previewEntryName, data: preview))
+        }
+        for name in images.keys.sorted() {
+            if let data = images[name] {
+                entries.append(ZipEntry(name: name, data: data))
+            }
+        }
+        entries.append(ZipEntry(name: OmniGraffleArchive.snapshotEntryName, data: snapshotData))
+        return ZipArchive.archive(entries: entries)
     }
 
-    /// Decode & validate `.graffle` bytes.
+    /// Decode `.graffle` bytes: our snapshot (lossless), or an OmniGraffle `data.plist` (best effort),
+    /// or a legacy ohmygraffle JSON container.
     public static func decode(_ data: Data) throws -> OmniDocument {
         guard !data.isEmpty else {
             throw OmnidraftError.invalidData("空文件")
         }
 
-        let container: Container
+        // Legacy ohmygraffle JSON container (plain JSON text).
+        if looksLikeJSON(data) {
+            return try decodeLegacyJSON(data)
+        }
+
+        // ZIP archive (.graffle).
+        let entries: [ZipEntry]
         do {
-            container = try JSONDecoder().decode(Container.self, from: data)
-        } catch let error as DecodingError {
-            throw OmnidraftError.malformedJSON(String(describing: error))
+            entries = try ZipArchive.unarchive(data)
+        } catch let error as ZipArchiveError {
+            throw OmnidraftError.malformedJSON("压缩包无效：\(error)")
         } catch {
             throw OmnidraftError.malformedJSON(String(describing: error))
         }
 
-        guard container.format == formatIdentifier else {
-            throw OmnidraftError.invalidData("format=\(container.format)")
+        var entryMap: [String: Data] = [:]
+        for entry in entries {
+            entryMap[entry.name] = entry.data
         }
-        guard container.version >= 1 else {
-            throw OmnidraftError.invalidData("version=\(container.version)")
+
+        // 1) Lossless snapshot written by ohmygraffle.
+        if let snapshotData = entryMap[OmniGraffleArchive.snapshotEntryName] {
+            if let snapshot = try? JSONDecoder().decode(Snapshot.self, from: snapshotData),
+               snapshot.format == formatIdentifier,
+               snapshot.version >= 1,
+               snapshot.version <= currentVersion {
+                return snapshot.document
+            }
         }
-        guard container.version <= currentVersion else {
-            throw OmnidraftError.unsupportedVersion(container.version)
+
+        // 2) OmniGraffle data.plist (best effort).
+        guard let plistData = entryMap[OmniGraffleArchive.dataEntryName] else {
+            throw OmnidraftError.invalidData("缺少 data.plist")
         }
-        return container.document
+        return try OmniGraffleArchive.decodePlist(plistData, entries: entryMap)
+    }
+
+    private static func looksLikeJSON(_ data: Data) -> Bool {
+        for byte in data.prefix(16) {
+            if byte == 0x20 || byte == 0x09 || byte == 0x0A || byte == 0x0D || byte == 0xEF || byte == 0xBB || byte == 0xBF {
+                continue
+            }
+            return byte == UInt8(ascii: "{") || byte == UInt8(ascii: "[")
+        }
+        return false
+    }
+
+    private static func decodeLegacyJSON(_ data: Data) throws -> OmniDocument {
+        let snapshot: Snapshot
+        do {
+            snapshot = try JSONDecoder().decode(Snapshot.self, from: data)
+        } catch {
+            throw OmnidraftError.malformedJSON(String(describing: error))
+        }
+        guard snapshot.format == formatIdentifier else {
+            throw OmnidraftError.invalidData("format=\(snapshot.format)")
+        }
+        guard snapshot.version >= 1 else {
+            throw OmnidraftError.invalidData("version=\(snapshot.version)")
+        }
+        guard snapshot.version <= currentVersion else {
+            throw OmnidraftError.unsupportedVersion(snapshot.version)
+        }
+        return snapshot.document
     }
 }

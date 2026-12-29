@@ -148,5 +148,5 @@
 
 - `Core/`：`OhMyGraffleCore` Swift Package（纯 Foundation + CoreGraphics + CoreText），可在 macOS 上 `swift test`。
 - `OhMyGraffle/`：macOS App（SwiftUI 外壳 + AppKit 画布），依赖本地 Package `OhMyGraffleCore`。
-- `.graffle`：单个 JSON 文件，顶层 `{format, version, document}`。
+- `.graffle`：OmniGraffle 兼容 ZIP 包（`data.plist` 二进制 plist + `preview.jpeg` + 可选 `image<N>.png` + `ohmygraffle.json` 无损快照）；双向兼容：本应用保存的文件可用 OmniGraffle 打开，OmniGraffle 保存的文件可尽力导入（不支持的类/属性忽略）；同时兼容读取旧版 JSON 容器文件。
 - 撤销栈：`UndoHistory<OmniDocument>`，快照式 + 合并组（详见 `Core/Sources/OhMyGraffleCore/Editing/UndoHistory.swift`）。

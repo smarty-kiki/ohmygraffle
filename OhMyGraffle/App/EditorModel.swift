@@ -31,7 +31,7 @@ enum ToolMode: String, CaseIterable, Identifiable {
 }
 
 enum ShapeToolKind: String, CaseIterable, Identifiable {
-    case rectangle, roundedRectangle, diamond, textBlock, swimlaneHorizontal, swimlaneVertical
+    case rectangle, roundedRectangle, diamond, swimlaneHorizontal, swimlaneVertical
 
     var id: String { rawValue }
     var title: String {
@@ -39,7 +39,6 @@ enum ShapeToolKind: String, CaseIterable, Identifiable {
         case .rectangle: return "矩形"
         case .roundedRectangle: return "圆角矩形"
         case .diamond: return "菱形"
-        case .textBlock: return "文字块"
         case .swimlaneHorizontal: return "泳道（横）"
         case .swimlaneVertical: return "泳道（纵）"
         }
@@ -49,7 +48,6 @@ enum ShapeToolKind: String, CaseIterable, Identifiable {
         case .rectangle: return "rectangle"
         case .roundedRectangle: return "rectangle.roundedtop"
         case .diamond: return "diamond"
-        case .textBlock: return "textformat"
         case .swimlaneHorizontal: return "rectangle.split.1x2"
         case .swimlaneVertical: return "rectangle.split.2x1"
         }
@@ -59,7 +57,6 @@ enum ShapeToolKind: String, CaseIterable, Identifiable {
         case .rectangle: return .rectangle
         case .roundedRectangle: return .roundedRectangle
         case .diamond: return .diamond
-        case .textBlock: return .textBlock
         case .swimlaneHorizontal: return .swimlane(.horizontal)
         case .swimlaneVertical: return .swimlane(.vertical)
         }
