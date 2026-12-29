@@ -1463,19 +1463,10 @@ final class CanvasNSView: NSView {
         case .zoomOut: model.zoomOut()
         case .zoomActualSize: model.zoomActualSize()
         case .zoomToFit: model.zoomToFit()
-        case .bringForward: model.reorderSelection(.bringForward)
-        case .sendBackward: model.reorderSelection(.sendBackward)
-        case .bringToFront: model.reorderSelection(.bringToFront)
-        case .sendToBack: model.reorderSelection(.sendToBack)
         case .editText: model.beginTextEditingForSelection()
         case .bold: model.toggleBoldOnSelection()
         case .italic: model.toggleItalicOnSelection()
         case .underline: model.toggleUnderlineOnSelection()
-        case .enterGroup:
-            if let id = model.selection.first, model.selection.count == 1, model.document.group(withID: id) != nil {
-                model.enterGroup(id)
-            }
-        case .exitGroup: model.exitGroup()
         case .alignLeft: model.alignShapeLikeSelection(.left)
         case .alignCenterX: model.alignShapeLikeSelection(.centerX)
         case .alignRight: model.alignShapeLikeSelection(.right)

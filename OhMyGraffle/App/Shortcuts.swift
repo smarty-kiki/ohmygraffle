@@ -148,8 +148,7 @@ enum ShortcutCommand: String, CaseIterable, Codable {
     // 文字
     case editText, bold, italic, underline
     // 层级与分组
-    case bringForward, sendBackward, bringToFront, sendToBack
-    case group, ungroup, enterGroup, exitGroup
+    case group, ungroup
     // 对齐与分布
     case alignLeft, alignCenterX, alignRight, alignTop, alignCenterY, alignBottom
     case distributeHorizontal, distributeVertical
@@ -168,7 +167,7 @@ enum ShortcutCommand: String, CaseIterable, Codable {
             return .editing
         case .editText, .bold, .italic, .underline:
             return .text
-        case .bringForward, .sendBackward, .bringToFront, .sendToBack, .group, .ungroup, .enterGroup, .exitGroup:
+        case .group, .ungroup:
             return .arrangement
         case .alignLeft, .alignCenterX, .alignRight, .alignTop, .alignCenterY, .alignBottom,
              .distributeHorizontal, .distributeVertical:
@@ -201,14 +200,8 @@ enum ShortcutCommand: String, CaseIterable, Codable {
         case .bold: return "粗体"
         case .italic: return "斜体"
         case .underline: return "下划线"
-        case .bringForward: return "上移一层"
-        case .sendBackward: return "下移一层"
-        case .bringToFront: return "置顶"
-        case .sendToBack: return "置底"
         case .group: return "创建分组"
         case .ungroup: return "解散分组"
-        case .enterGroup: return "进入分组"
-        case .exitGroup: return "退出分组"
         case .alignLeft: return "左对齐"
         case .alignCenterX: return "水平居中"
         case .alignRight: return "右对齐"
@@ -252,14 +245,8 @@ enum ShortcutCommand: String, CaseIterable, Codable {
         case .bold: return "切换所选对象文字的粗体"
         case .italic: return "切换所选对象文字的斜体"
         case .underline: return "切换所选对象文字的下划线"
-        case .bringForward: return "将所选对象上移一层"
-        case .sendBackward: return "将所选对象下移一层"
-        case .bringToFront: return "将所选对象移到最上层"
-        case .sendToBack: return "将所选对象移到最下层"
         case .group: return "把所选形状创建为分组"
         case .ungroup: return "解散所选分组"
-        case .enterGroup: return "进入所选分组内部编辑"
-        case .exitGroup: return "退出当前分组"
         case .alignLeft: return "所选形状左边缘对齐"
         case .alignCenterX: return "所选形状水平居中对齐"
         case .alignRight: return "所选形状右边缘对齐"
@@ -304,14 +291,8 @@ enum ShortcutCommand: String, CaseIterable, Codable {
         case .bold: return ShortcutKey("b", [.command])
         case .italic: return ShortcutKey("i", [.command])
         case .underline: return ShortcutKey("u", [.command])
-        case .bringForward: return ShortcutKey("]", [.command])
-        case .sendBackward: return ShortcutKey("[", [.command])
-        case .bringToFront: return ShortcutKey("]", [.command, .shift])
-        case .sendToBack: return ShortcutKey("[", [.command, .shift])
         case .group: return ShortcutKey("g", [.command])
         case .ungroup: return ShortcutKey("g", [.command, .shift])
-        case .enterGroup, .exitGroup:
-            return nil
         case .alignLeft, .alignCenterX, .alignRight, .alignTop, .alignCenterY, .alignBottom,
              .distributeHorizontal, .distributeVertical:
             return nil
