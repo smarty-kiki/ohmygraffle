@@ -271,6 +271,11 @@ struct InspectorPanel: View {
     /// “全部” tab / 单选：保持原有内容与逻辑。
     @ViewBuilder
     private var allSectionsContent: some View {
+        // 群组操作始终排在最前面。
+        if model.selectedShapes.isEmpty, model.selectedConnectors.isEmpty, !model.selectedGroups.isEmpty {
+            groupSection()
+        }
+
         if showsShapeOperations {
             alignmentAndDistributionSection
             layerAndGroupingSection
@@ -287,10 +292,6 @@ struct InspectorPanel: View {
         } else if !model.selectedConnectors.isEmpty {
             bulkConnectorSections()
         }
-
-        if model.selectedShapes.isEmpty, model.selectedConnectors.isEmpty, !model.selectedGroups.isEmpty {
-            groupSection()
-        }
     }
 
     /// 点击某个 type tab 后，只显示该类型元素对应的可操作属性。
@@ -305,11 +306,11 @@ struct InspectorPanel: View {
                     bulkConnectorSections()
                 }
             case .group:
+                groupSection()
                 let descendantIDs = group.groups.flatMap { model.descendantShapeIDs(of: $0.id) }
                 if let template = descendantIDs.compactMap({ model.document.shape(withID: $0) }).first {
                     bulkShapeSections(template, count: descendantIDs.count)
                 }
-                groupSection()
             default:
                 if group.shapes.count == 1, let shape = group.shapes.first {
                     shapeSections(shape)
