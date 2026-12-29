@@ -1383,13 +1383,13 @@ final class CanvasNSView: NSView {
         return chars
     }
 
-    /// 单选了可编辑文字的形状/文本框时，进入文字编辑并把已输入的字符放在已有文字后面。
+    /// 单选了可编辑文字的形状/文本框时直接打字：清空原有文字，以刚输入的字符作为开头进入文字编辑。
     private func beginTypingOnSelectedShape(with typed: String, model: EditorModel) -> Bool {
         let shapes = model.selectedShapes
         guard model.selection.count == 1, shapes.count == 1 else { return false }
         let shape = shapes[0]
         if case .image = shape.kind { return false }
-        model.beginTextEditing(shapeID: shape.id, initialText: shape.text + typed)
+        model.beginTextEditing(shapeID: shape.id, initialText: typed)
         needsDisplay = true
         return true
     }
