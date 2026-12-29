@@ -526,7 +526,19 @@ final class EditorModel {
         guard let payload = DocumentEditing.copyPayload(of: selection, in: document) else { return }
         let pasteboard = NSPasteboard.general
         pasteboard.clearContents()
+        // 1) 应用内：自定义 JSON 剪贴板数据（粘贴回本应用时保持可编辑元素与连接关系）。
         pasteboard.setData(payload, forType: NSPasteboard.PasteboardType(Self.clipboardType))
+        // 2) 其他程序：把所选元素渲染为透明底 PNG 图片写入剪贴板，可直接粘贴到其它应用。
+        if let png = PNGRenderer.renderPNGData(
+            document: document,
+            options: PNGExportOptions(area: .selection(selection), background: .transparent, scale: 2)
+        ) {
+            pasteboard.setData(png, forType: .png)
+            // 额外的 TIFF 回退，兼容只读取 TIFF 图片的 macOS 应用（同样保留透明通道）。
+            if let image = NSImage(data: png), let tiff = image.tiffRepresentation {
+                pasteboard.setData(tiff, forType: .tiff)
+            }
+        }
         statusMessage = "已复制"
     }
 
