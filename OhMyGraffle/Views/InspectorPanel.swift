@@ -90,7 +90,7 @@ struct InspectorPanel: View {
     @State private var selectedType: InspectorElementType?
 
     /// 顶部标题 / type tabs 区域固定高度，切换单选、复选、未选中时高度不变。
-    private let headerAreaHeight: CGFloat = 56
+    private let headerAreaHeight: CGFloat = 40
 
     private var singleShape: ShapeObject? {
         let shapes = model.selectedShapes
@@ -123,7 +123,7 @@ struct InspectorPanel: View {
             headerArea
                 .frame(maxWidth: .infinity, minHeight: headerAreaHeight, maxHeight: headerAreaHeight, alignment: .leading)
                 .padding(.horizontal, 14)
-                .padding(.vertical, 10)
+                .padding(.vertical, 6)
 
             Divider()
                 .opacity(0.6)
@@ -154,11 +154,11 @@ struct InspectorPanel: View {
     @ViewBuilder
     private var headerArea: some View {
         if model.selection.isEmpty {
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: 2) {
                 Text("下一步可执行的操作")
-                    .font(.title3.weight(.semibold))
+                    .font(.headline)
                 Text("选择元素后，这里会显示下一步可执行的操作。")
-                    .font(.footnote)
+                    .font(.caption)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
             }
