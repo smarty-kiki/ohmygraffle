@@ -71,6 +71,29 @@ struct ShortcutKey: Codable, Equatable, Hashable {
         return KeyboardShortcut(key, modifiers: eventModifiers)
     }
 
+    /// 转为 NSMenuItem 的 keyEquivalent / 修饰键，让右键菜单里标题左对齐、快捷键右对齐。
+    var menuItemKey: (keyEquivalent: String, modifiers: NSEvent.ModifierFlags) {
+        let keyEquivalent: String
+        switch input {
+        case "delete": keyEquivalent = "\u{8}"
+        case "return": keyEquivalent = "\r"
+        case "escape": keyEquivalent = "\u{1b}"
+        case "up": keyEquivalent = String(UnicodeScalar(0xF700)!)
+        case "down": keyEquivalent = String(UnicodeScalar(0xF701)!)
+        case "left": keyEquivalent = String(UnicodeScalar(0xF702)!)
+        case "right": keyEquivalent = String(UnicodeScalar(0xF703)!)
+        case "space": keyEquivalent = " "
+        default:
+            keyEquivalent = modifiers.contains(.shift) ? input.uppercased() : input
+        }
+        var mask: NSEvent.ModifierFlags = []
+        if modifiers.contains(.command) { mask.insert(.command) }
+        if modifiers.contains(.option) { mask.insert(.option) }
+        if modifiers.contains(.shift) { mask.insert(.shift) }
+        if modifiers.contains(.control) { mask.insert(.control) }
+        return (keyEquivalent, mask)
+    }
+
     /// 从 AppKit 键盘事件构造规范化快捷键（与输入法/Shift 产生的字符差异无关）。
     static func from(event: NSEvent) -> ShortcutKey {
         var mods: Set<ShortcutModifier> = []

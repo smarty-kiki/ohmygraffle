@@ -1507,16 +1507,21 @@ final class CanvasNSView: NSView {
         let menu = NSMenu()
         menu.autoenablesItems = false
 
-        func add(_ title: String, _ action: ContextAction, enabled: Bool = true) {
-            let item = NSMenuItem(title: title, action: #selector(handleContextMenuAction(_:)), keyEquivalent: "")
+        func add(_ title: String, _ action: ContextAction, enabled: Bool = true, shortcut: ShortcutCommand? = nil) {
+            let key = shortcut.flatMap { model.shortcuts.key(for: $0) }
+            let item = NSMenuItem(
+                title: title,
+                action: #selector(handleContextMenuAction(_:)),
+                keyEquivalent: key?.menuItemKey.keyEquivalent ?? ""
+            )
+            item.keyEquivalentModifierMask = key?.menuItemKey.modifiers ?? []
             item.target = self
             item.representedObject = action
             item.isEnabled = enabled
             menu.addItem(item)
         }
         func addWithShortcut(_ title: String, command: ShortcutCommand, _ action: ContextAction, enabled: Bool = true) {
-            let suffix = model.shortcuts.key(for: command)?.display
-            add(suffix.map { "\(title)  \($0)" } ?? title, action, enabled: enabled)
+            add(title, action, enabled: enabled, shortcut: command)
         }
         func separator() {
             menu.addItem(.separator())
@@ -1525,7 +1530,7 @@ final class CanvasNSView: NSView {
         let hasSelection = !model.selection.isEmpty
         if hasSelection {
             if let shapeID = model.selection.first(where: { model.document.shape(withID: $0) != nil }) {
-                add("编辑文字", .editText(shapeID))
+                add("编辑文字", .editText(shapeID), shortcut: .editText)
             }
             if let connectorID = model.selection.first(where: { model.document.connector(withID: $0) != nil }) {
                 if let connector = model.document.connector(withID: connectorID) {
