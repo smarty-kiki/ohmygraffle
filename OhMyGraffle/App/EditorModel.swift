@@ -665,6 +665,10 @@ final class EditorModel {
         var newID: UUID?
         perform("addShape") { doc in
             let shape = DocumentEditing.addShape(kind: kind, frame: frame, in: &doc)
+            if case .textBlock = kind {
+                // 新建文本框默认是空的，立刻进入编辑时不再带占位文字“文本”。
+                doc.updateShape(id: shape.id) { $0.text = "" }
+            }
             newID = shape.id
         }
         if let newID {
@@ -996,8 +1000,16 @@ final class EditorModel {
         textEditTarget = nil
         switch target {
         case .shape(let id):
-            perform("text") { doc in
-                doc.updateShape(id: id) { $0.text = text }
+            let isTextBlock = document.shape(withID: id)?.isTextBlock ?? false
+            if isTextBlock && text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                // 文本框退出编辑时仍为空：移除这个空文本框。
+                perform("text") { doc in
+                    DocumentEditing.delete(ids: [id], in: &doc)
+                }
+            } else {
+                perform("text") { doc in
+                    doc.updateShape(id: id) { $0.text = text }
+                }
             }
         case .connectorLabel(let id, let position):
             guard let connector = document.connector(withID: id) else { return }
@@ -1023,8 +1035,18 @@ final class EditorModel {
     }
 
     func cancelTextEditing() {
+        let target = textEditTarget
         textEditTarget = nil
         textEditBuffer = ""
+        // 文本框（文字块）退出编辑（取消）后如果本身没有文字，同样移除它。
+        if case .shape(let id) = target,
+           let shape = document.shape(withID: id),
+           shape.isTextBlock,
+           shape.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            perform("delete-empty-text") { doc in
+                DocumentEditing.delete(ids: [id], in: &doc)
+            }
+        }
     }
 
     // MARK: Shape style edits (J1–J3, G9)

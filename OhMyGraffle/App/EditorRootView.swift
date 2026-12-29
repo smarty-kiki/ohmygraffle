@@ -295,6 +295,7 @@ struct TextEditOverlay: View {
                 Button("取消") {
                     model.cancelTextEditing()
                 }
+                .keyboardShortcut(.cancelAction)
                 Button("完成") {
                     model.commitTextEditing()
                 }
@@ -313,6 +314,10 @@ struct TextEditOverlay: View {
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
         .overlay(RoundedRectangle(cornerRadius: 14).stroke(Color.primary.opacity(0.1), lineWidth: 1))
         .shadow(color: .black.opacity(0.12), radius: 10, y: 3)
+        .onExitCommand {
+            // ESC 等同于点击「取消」。
+            model.cancelTextEditing()
+        }
         .onAppear {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
                 focused = true
