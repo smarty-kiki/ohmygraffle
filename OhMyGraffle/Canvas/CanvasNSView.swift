@@ -479,7 +479,7 @@ final class CanvasNSView: NSView {
         let zoom = model.zoom
         let pan = model.pan
 
-        ctx.setFillColor(NSColor.windowBackgroundColor.withAlphaComponent(0.92).cgColor)
+        ctx.setFillColor(NSColor.windowBackgroundColor.cgColor)
         ctx.fill(CGRect(x: 0, y: 0, width: bounds.width, height: thickness))
         ctx.fill(CGRect(x: 0, y: 0, width: thickness, height: bounds.height))
 

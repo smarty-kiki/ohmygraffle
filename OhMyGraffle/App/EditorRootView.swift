@@ -49,6 +49,26 @@ struct DocumentScreen: View {
     static let iconNames = ["star.fill", "checkmark.circle.fill", "exclamationmark.triangle.fill", "flag.fill", "lightbulb.fill", "bell.fill", "heart.fill", "bolt.fill"]
 
     var body: some View {
+        GeometryReader { proxy in
+            // 把画布 / 浮层整体放在窗口工具栏（安全区）之下，避免内容画到透明工具栏后面
+            mainContent
+                .padding(.top, proxy.safeAreaInsets.top)
+        }
+        .toolbar { toolbarContent }
+        .toolbarBackground(.visible, for: .windowToolbar)
+        .toolbarBackground(Color(nsColor: .windowBackgroundColor), for: .windowToolbar)
+        .sheet(item: $activeSheet) { sheet in
+            sheetContent(sheet)
+        }
+        .fileImporter(isPresented: $showImageImporter, allowedContentTypes: [.image]) { result in
+            handleImageImport(result)
+        }
+        .onChange(of: model.statusMessage) { _, newValue in
+            scheduleStatusClear(newValue)
+        }
+    }
+
+    private var mainContent: some View {
         ZStack {
             CanvasContainer(
                 model: model,
@@ -77,22 +97,15 @@ struct DocumentScreen: View {
                     Spacer()
                     MinimapView(model: model)
                         .padding(.trailing, 10)
-                        .padding(.bottom, 78)
+                        .padding(.bottom, 12)
                 }
-            }
-
-            // Floating tool bar
-            VStack {
-                Spacer()
-                bottomToolbar
-                    .padding(.bottom, 8)
             }
 
             if let status = model.statusMessage {
                 VStack {
                     Spacer()
                     toast(status)
-                        .padding(.bottom, 138)
+                        .padding(.bottom, 28)
                 }
                 .transition(.opacity)
             }
@@ -116,22 +129,41 @@ struct DocumentScreen: View {
                     .transition(.move(edge: .trailing))
             }
         }
-        .toolbar { toolbarContent }
-        .sheet(item: $activeSheet) { sheet in
-            sheetContent(sheet)
-        }
-        .fileImporter(isPresented: $showImageImporter, allowedContentTypes: [.image]) { result in
-            handleImageImport(result)
-        }
-        .onChange(of: model.statusMessage) { _, newValue in
-            scheduleStatusClear(newValue)
-        }
     }
 
     // MARK: Toolbar (A4 filename title is provided by DocumentGroup)
 
     @ToolbarContentBuilder
     private var toolbarContent: some ToolbarContent {
+        // 五个工具模式（选择 / 形状 / 连接线 / 文字 / 抓手）放在顶部工具栏
+        ToolbarItemGroup(placement: .navigation) {
+            Picker("工具", selection: $model.tool) {
+                ForEach(ToolMode.allCases) { mode in
+                    Text(mode.title).tag(mode)
+                }
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .frame(width: 240)
+            .help("模式：也可按住 S 形状 / C 连接线 / T 文字 / 空格 抓手，松开回到选择")
+            .accessibilityLabel("工具模式")
+
+            if model.tool == .shape {
+                Menu {
+                    ForEach(ShapeToolKind.allCases) { kind in
+                        Button {
+                            model.shapeToolKind = kind
+                        } label: {
+                            Label(kind.title, systemImage: kind.symbol)
+                        }
+                    }
+                } label: {
+                    Label(model.shapeToolKind.title, systemImage: model.shapeToolKind.symbol)
+                }
+                .help("选择要绘制的形状")
+            }
+        }
+
         ToolbarItemGroup(placement: .navigation) {
             Menu {
                 Section {
@@ -221,6 +253,26 @@ struct DocumentScreen: View {
                     Button { activeSheet = .search } label: { Label("搜索", systemImage: "magnifyingglass") }
                     Button { activeSheet = .export } label: { Label("导出 PNG…", systemImage: "photo.on.rectangle.angled") }
                 }
+                Section("对齐与分布") {
+                    Button { model.alignSelection(.left) } label: { Label("左对齐", systemImage: "align.horizontal.left") }
+                    Button { model.alignSelection(.centerX) } label: { Label("水平居中", systemImage: "align.horizontal.center") }
+                    Button { model.alignSelection(.right) } label: { Label("右对齐", systemImage: "align.horizontal.right") }
+                    Button { model.alignSelection(.top) } label: { Label("顶对齐", systemImage: "align.vertical.top") }
+                    Button { model.alignSelection(.centerY) } label: { Label("垂直居中", systemImage: "align.vertical.center") }
+                    Button { model.alignSelection(.bottom) } label: { Label("底对齐", systemImage: "align.vertical.bottom") }
+                    Button { model.distributeSelection(.horizontal) } label: { Label("水平等距分布", systemImage: "distribute.horizontal.center") }
+                    Button { model.distributeSelection(.vertical) } label: { Label("垂直等距分布", systemImage: "distribute.vertical.center") }
+                }
+                Section("层级与组合") {
+                    Button { model.reorderSelection(.bringToFront) } label: { Label("置顶", systemImage: "square.3.layers.3d.top.filled") }
+                    Button { model.reorderSelection(.bringForward) } label: { Label("上移一层", systemImage: "arrow.up.square") }
+                    Button { model.reorderSelection(.sendBackward) } label: { Label("下移一层", systemImage: "arrow.down.square") }
+                    Button { model.reorderSelection(.sendToBack) } label: { Label("置底", systemImage: "square.3.layers.3d.bottom.filled") }
+                    Button { model.groupSelection() } label: { Label("创建分组", systemImage: "square.on.square.dashed") }
+                    if model.canUngroup {
+                        Button { model.ungroupSelection() } label: { Label("解散分组", systemImage: "square.on.square") }
+                    }
+                }
                 Section("自动布局") {
                     Button { model.autoLayoutHierarchical(direction: .topToBottom) } label: { Label("层级自动布局（向下）", systemImage: "square.grid.3x3.topleft.filled") }
                     Button { model.autoLayoutHierarchical(direction: .leftToRight) } label: { Label("层级自动布局（向右）", systemImage: "square.grid.3x3.topleft.filled") }
@@ -251,92 +303,6 @@ struct DocumentScreen: View {
         case .export:
             ExportSheet(model: model)
         }
-    }
-
-    // MARK: Bottom tool bar (I1)
-
-    private var bottomToolbar: some View {
-        HStack(spacing: 2) {
-            ForEach(ToolMode.allCases) { mode in
-                Button {
-                    model.tool = mode
-                } label: {
-                    VStack(spacing: 2) {
-                        Image(systemName: mode.symbol).font(.system(size: 17))
-                        Text(mode.title).font(.system(size: 10))
-                    }
-                    .frame(width: 46, height: 42)
-                    .foregroundStyle(model.tool == mode ? Color.accentColor : Color.primary)
-                    .background(model.tool == mode ? Color.accentColor.opacity(0.14) : Color.clear, in: RoundedRectangle(cornerRadius: 8))
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(mode.title)
-            }
-
-            if model.tool == .shape {
-                Menu {
-                    ForEach(ShapeToolKind.allCases) { kind in
-                        Button {
-                            model.shapeToolKind = kind
-                        } label: {
-                            Label(kind.title, systemImage: kind.symbol)
-                        }
-                    }
-                } label: {
-                    HStack(spacing: 3) {
-                        Image(systemName: model.shapeToolKind.symbol)
-                        Text(model.shapeToolKind.title).font(.system(size: 11))
-                    }
-                    .padding(.horizontal, 6)
-                    .frame(height: 42)
-                }
-            }
-
-            Divider().frame(height: 28)
-
-            Menu {
-                Section("对齐") {
-                    Button { model.alignSelection(.left) } label: { Label("左对齐", systemImage: "align.horizontal.left") }
-                    Button { model.alignSelection(.centerX) } label: { Label("水平居中", systemImage: "align.horizontal.center") }
-                    Button { model.alignSelection(.right) } label: { Label("右对齐", systemImage: "align.horizontal.right") }
-                    Button { model.alignSelection(.top) } label: { Label("顶对齐", systemImage: "align.vertical.top") }
-                    Button { model.alignSelection(.centerY) } label: { Label("垂直居中", systemImage: "align.vertical.center") }
-                    Button { model.alignSelection(.bottom) } label: { Label("底对齐", systemImage: "align.vertical.bottom") }
-                }
-                Section("分布") {
-                    Button { model.distributeSelection(.horizontal) } label: { Label("水平等距分布", systemImage: "distribute.horizontal.center") }
-                    Button { model.distributeSelection(.vertical) } label: { Label("垂直等距分布", systemImage: "distribute.vertical.center") }
-                }
-            } label: {
-                Image(systemName: "align.horizontal.left")
-                    .frame(width: 38, height: 42)
-            }
-            .accessibilityLabel("对齐与分布")
-
-            Menu {
-                Section("层级") {
-                    Button { model.reorderSelection(.bringToFront) } label: { Label("置顶", systemImage: "square.3.layers.3d.top.filled") }
-                    Button { model.reorderSelection(.bringForward) } label: { Label("上移一层", systemImage: "arrow.up.square") }
-                    Button { model.reorderSelection(.sendBackward) } label: { Label("下移一层", systemImage: "arrow.down.square") }
-                    Button { model.reorderSelection(.sendToBack) } label: { Label("置底", systemImage: "square.3.layers.3d.bottom.filled") }
-                }
-                Section("组合") {
-                    Button { model.groupSelection() } label: { Label("创建分组", systemImage: "square.on.square.dashed") }
-                    if model.canUngroup {
-                        Button { model.ungroupSelection() } label: { Label("解散分组", systemImage: "square.on.square") }
-                    }
-                }
-            } label: {
-                Image(systemName: "square.3.layers.3d")
-                    .frame(width: 38, height: 42)
-            }
-            .accessibilityLabel("层级与组合")
-        }
-        .padding(.horizontal, 6)
-        .padding(.vertical, 4)
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 14))
-        .overlay(RoundedRectangle(cornerRadius: 14).stroke(Color.primary.opacity(0.1), lineWidth: 1))
-        .shadow(color: .black.opacity(0.08), radius: 6, y: 2)
     }
 
     // MARK: Banners / toast
