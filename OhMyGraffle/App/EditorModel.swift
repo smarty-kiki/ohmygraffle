@@ -1,0 +1,1059 @@
+import Foundation
+import SwiftUI
+import Observation
+import UIKit
+import OhMyGraffleCore
+
+// MARK: - Tool types
+
+enum ToolMode: String, CaseIterable, Identifiable {
+    case select, shape, connector, text, hand
+
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .select: return "选择"
+        case .shape: return "形状"
+        case .connector: return "连接线"
+        case .text: return "文字"
+        case .hand: return "抓手"
+        }
+    }
+    var symbol: String {
+        switch self {
+        case .select: return "cursorarrow"
+        case .shape: return "square.on.square"
+        case .connector: return "arrow.up.right"
+        case .text: return "textformat"
+        case .hand: return "hand.raised"
+        }
+    }
+}
+
+enum ShapeToolKind: String, CaseIterable, Identifiable {
+    case rectangle, roundedRectangle, diamond, textBlock, swimlaneHorizontal, swimlaneVertical
+
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .rectangle: return "矩形"
+        case .roundedRectangle: return "圆角矩形"
+        case .diamond: return "菱形"
+        case .textBlock: return "文字块"
+        case .swimlaneHorizontal: return "泳道（横）"
+        case .swimlaneVertical: return "泳道（纵）"
+        }
+    }
+    var symbol: String {
+        switch self {
+        case .rectangle: return "rectangle"
+        case .roundedRectangle: return "rectangle.roundedtop"
+        case .diamond: return "diamond"
+        case .textBlock: return "textformat"
+        case .swimlaneHorizontal: return "rectangle.split.1x2"
+        case .swimlaneVertical: return "rectangle.split.2x1"
+        }
+    }
+    var shapeKind: ShapeKind {
+        switch self {
+        case .rectangle: return .rectangle
+        case .roundedRectangle: return .roundedRectangle
+        case .diamond: return .diamond
+        case .textBlock: return .textBlock
+        case .swimlaneHorizontal: return .swimlane(.horizontal)
+        case .swimlaneVertical: return .swimlane(.vertical)
+        }
+    }
+}
+
+/// B5 智能对齐参考线（画布坐标）。
+struct SnapGuide: Equatable {
+    var from: CGPoint
+    var to: CGPoint
+}
+
+/// 选中的连接线折点（index 为 resolved.points 中的下标，1...count-2）。
+struct WaypointRef: Equatable, Hashable {
+    let connectorID: UUID
+    let index: Int
+}
+
+enum TextEditTarget: Equatable {
+    case shape(UUID)
+    case connectorLabel(UUID)
+}
+
+/// D19 样式快照（复制 / 粘贴样式、吸管）。
+struct StyleSnapshot: Codable, Equatable {
+    var fill: FillStyle
+    var stroke: StrokeStyle?
+    var shadow: ShadowStyle?
+    var cornerRadius: Double
+    var opacity: Double
+    var textStyle: TextStyle
+}
+
+struct ShapeStylePreset: Identifiable {
+    let id = UUID()
+    let name: String
+    let fill: FillStyle
+    let stroke: StrokeStyle?
+    let textColor: RGBAColor
+}
+
+// MARK: - EditorModel
+
+@MainActor
+@Observable
+final class EditorModel {
+    static let clipboardType = "com.ohmygraffle.clipboard"
+    static let nudgeStep: CGFloat = 10
+
+    // MARK: Document & history
+
+    var document: OmniDocument {
+        didSet { onDocumentChange?(document) }
+    }
+
+    @ObservationIgnored var onDocumentChange: ((OmniDocument) -> Void)?
+    @ObservationIgnored let shortcuts: ShortcutSettings
+    private var history: UndoHistory<OmniDocument>
+
+    // MARK: Selection & tools
+
+    var selection: Set<UUID> = []
+    var selectedWaypoint: WaypointRef?
+    var tool: ToolMode = .select
+    var shapeToolKind: ShapeToolKind = .rectangle
+    /// F2/F4：已进入的分组（外层 → 内层）。
+    var groupStack: [UUID] = []
+
+    // MARK: Text editing
+
+    var textEditTarget: TextEditTarget?
+    var textEditBuffer: String = ""
+
+    // MARK: Viewport (canvas coordinates at view top-left + zoom)
+
+    var zoom: CGFloat = 1
+    var pan: CGPoint = .zero
+    var viewSize: CGSize = .zero
+    @ObservationIgnored private var didInitViewport = false
+
+    // MARK: Transient feedback
+
+    var snapGuides: [SnapGuide] = []
+    var statusMessage: String?
+
+    // MARK: D19 Style tools
+
+    var styleClipboard: StyleSnapshot?
+    var connectorStyleClipboard: ConnectorStyle?
+    var eyedropperActive = false
+    var recentColors: [RGBAColor] = []
+
+    static let shapePresets: [ShapeStylePreset] = [
+        ShapeStylePreset(name: "默认", fill: .solid(.white), stroke: StrokeStyle(), textColor: RGBAColor(red: 0.12, green: 0.12, blue: 0.14)),
+        ShapeStylePreset(name: "浅蓝", fill: .solid(RGBAColor(red: 0.87, green: 0.93, blue: 1.0)), stroke: StrokeStyle(color: RGBAColor(red: 0.2, green: 0.45, blue: 0.8)), textColor: RGBAColor(red: 0.07, green: 0.2, blue: 0.42)),
+        ShapeStylePreset(name: "浅绿", fill: .solid(RGBAColor(red: 0.86, green: 0.96, blue: 0.87)), stroke: StrokeStyle(color: RGBAColor(red: 0.25, green: 0.6, blue: 0.35)), textColor: RGBAColor(red: 0.1, green: 0.3, blue: 0.15)),
+        ShapeStylePreset(name: "浅橙", fill: .solid(RGBAColor(red: 1.0, green: 0.92, blue: 0.8)), stroke: StrokeStyle(color: RGBAColor(red: 0.85, green: 0.55, blue: 0.15)), textColor: RGBAColor(red: 0.4, green: 0.24, blue: 0.04)),
+        ShapeStylePreset(name: "浅紫", fill: .solid(RGBAColor(red: 0.92, green: 0.88, blue: 1.0)), stroke: StrokeStyle(color: RGBAColor(red: 0.5, green: 0.35, blue: 0.8)), textColor: RGBAColor(red: 0.25, green: 0.15, blue: 0.45)),
+        ShapeStylePreset(name: "浅红", fill: .solid(RGBAColor(red: 1.0, green: 0.89, blue: 0.89)), stroke: StrokeStyle(color: RGBAColor(red: 0.8, green: 0.3, blue: 0.3)), textColor: RGBAColor(red: 0.42, green: 0.1, blue: 0.1)),
+        ShapeStylePreset(name: "深灰", fill: .solid(RGBAColor(red: 0.2, green: 0.2, blue: 0.22)), stroke: StrokeStyle(color: RGBAColor(red: 0.1, green: 0.1, blue: 0.12)), textColor: .white),
+        ShapeStylePreset(name: "无填充", fill: .none, stroke: StrokeStyle(color: RGBAColor(red: 0.24, green: 0.24, blue: 0.26), width: 1.5), textColor: RGBAColor(red: 0.12, green: 0.12, blue: 0.14))
+    ]
+
+    static let paletteColors: [RGBAColor] = [
+        RGBAColor(red: 0, green: 0, blue: 0), RGBAColor(red: 0.45, green: 0.45, blue: 0.48), RGBAColor(red: 0.8, green: 0.8, blue: 0.82),
+        RGBAColor(red: 1, green: 1, blue: 1), RGBAColor(red: 0.9, green: 0.25, blue: 0.25), RGBAColor(red: 0.96, green: 0.55, blue: 0.2),
+        RGBAColor(red: 0.98, green: 0.82, blue: 0.25), RGBAColor(red: 0.3, green: 0.7, blue: 0.35), RGBAColor(red: 0.2, green: 0.6, blue: 0.85),
+        RGBAColor(red: 0.3, green: 0.4, blue: 0.88), RGBAColor(red: 0.6, green: 0.4, blue: 0.85), RGBAColor(red: 0.9, green: 0.45, blue: 0.65)
+    ]
+
+    // MARK: Search (K4)
+
+    var searchQuery: String = ""
+    var searchHits: [SearchHit] = []
+
+    // MARK: Init
+
+    init(document: OmniDocument, shortcuts: ShortcutSettings? = nil) {
+        self.document = document
+        self.shortcuts = shortcuts ?? ShortcutSettings()
+        self.history = UndoHistory(initial: document)
+    }
+
+    // MARK: History
+
+    var canUndo: Bool { history.canUndo }
+    var canUndoStep: Bool { history.canUndoStep }
+    var canRedo: Bool { history.canRedo }
+
+    /// 唯一写入口：修改文档 → 记录撤销（可按 mergeKey 合并）→ 写回绑定（触发自动保存）。
+    @discardableResult
+    func perform(_ kind: String, mergeKey: String? = nil, _ mutate: (inout OmniDocument) -> Void) -> Bool {
+        var next = document
+        mutate(&next)
+        guard next != document else { return false }
+        history.record(next, kind: kind, mergeKey: mergeKey)
+        document = next
+        pruneSelection()
+        return true
+    }
+
+    func undo() {
+        guard let state = history.undoGroup() else { return }
+        document = state
+        pruneSelection()
+    }
+
+    func undoStep() {
+        guard let state = history.undoStep() else { return }
+        document = state
+        pruneSelection()
+    }
+
+    func redo() {
+        guard let state = history.redo() else { return }
+        document = state
+        pruneSelection()
+    }
+
+    private func pruneSelection() {
+        let valid = Set(document.allGraphicsRecursive().map(\.id))
+        selection = selection.filter { valid.contains($0) }
+        if let wp = selectedWaypoint, document.connector(withID: wp.connectorID) == nil {
+            selectedWaypoint = nil
+        }
+        groupStack = groupStack.filter { document.group(withID: $0) != nil }
+    }
+
+    // MARK: Derived selection info
+
+    var resolvedConnectors: [UUID: ResolvedConnector] {
+        ConnectionResolver.resolve(document: document)
+    }
+
+    var selectedShapes: [ShapeObject] {
+        document.allShapes().filter { selection.contains($0.id) }
+    }
+
+    var selectedConnectors: [ConnectorObject] {
+        document.allConnectors().filter { selection.contains($0.id) }
+    }
+
+    var selectedGroups: [GroupObject] {
+        document.allGraphicsRecursive().compactMap { $0.group }.filter { selection.contains($0.id) }
+    }
+
+    func descendantShapeIDs(of groupID: UUID) -> [UUID] {
+        guard let group = document.group(withID: groupID) else { return [] }
+        var out: [UUID] = []
+        func visit(_ list: [Graphic]) {
+            for g in list {
+                switch g {
+                case .shape(let shape): out.append(shape.id)
+                case .group(let sub): visit(sub.children)
+                case .connector: break
+                }
+            }
+        }
+        visit(group.children)
+        return out
+    }
+
+    /// 可编辑样式的形状（含选中分组内的子形状，G9 批量）。
+    var editableShapeIDs: [UUID] {
+        var out: [UUID] = []
+        for id in selection {
+            if document.shape(withID: id) != nil { out.append(id) }
+            else if document.group(withID: id) != nil { out.append(contentsOf: descendantShapeIDs(of: id)) }
+        }
+        return out
+    }
+
+    var selectedConnectorIDs: [UUID] {
+        selection.compactMap { document.connector(withID: $0) != nil ? $0 : nil }
+    }
+
+    // MARK: Selection
+
+    func select(_ id: UUID, toggle: Bool = false) {
+        selectedWaypoint = nil
+        if toggle {
+            if selection.contains(id) { selection.remove(id) } else { selection.insert(id) }
+        } else {
+            selection = [id]
+        }
+    }
+
+    func clearSelection() {
+        selection.removeAll()
+        selectedWaypoint = nil
+    }
+
+    func selectAll() {
+        if let container = groupStack.last, let group = document.group(withID: container) {
+            selection = Set(group.children.map(\.id))
+        } else {
+            selection = Set(document.topLevelGraphics().map { $0.graphic.id })
+        }
+        selectedWaypoint = nil
+    }
+
+    func deleteSelection() {
+        guard !selection.isEmpty else { return }
+        let ids = selection
+        clearSelection()
+        perform("delete") { doc in DocumentEditing.delete(ids: ids, in: &doc) }
+    }
+
+    @discardableResult
+    func duplicateSelection() -> Set<UUID> {
+        guard !selection.isEmpty else { return [] }
+        let ids = selection
+        var newIDs: Set<UUID> = []
+        perform("duplicate") { doc in newIDs = DocumentEditing.duplicate(ids: ids, in: &doc) }
+        if !newIDs.isEmpty {
+            selection = newIDs
+            groupStack = []
+        }
+        return newIDs
+    }
+
+    func copySelection() {
+        guard let payload = DocumentEditing.copyPayload(of: selection, in: document) else { return }
+        UIPasteboard.general.setData(payload, forPasteboardType: Self.clipboardType)
+        statusMessage = "已复制"
+    }
+
+    func cutSelection() {
+        copySelection()
+        deleteSelection()
+    }
+
+    func paste() {
+        guard let data = UIPasteboard.general.data(forPasteboardType: Self.clipboardType) else { return }
+        var newIDs: Set<UUID> = []
+        perform("paste") { doc in newIDs = DocumentEditing.paste(payload: data, into: &doc) }
+        if !newIDs.isEmpty {
+            selection = newIDs
+            groupStack = []
+        }
+    }
+
+    var canPaste: Bool {
+        UIPasteboard.general.data(forPasteboardType: Self.clipboardType) != nil
+    }
+
+    // MARK: Creation
+
+    @discardableResult
+    func addShape(kind: ShapeKind, frame: CGRect) -> UUID? {
+        var newID: UUID?
+        perform("addShape") { doc in
+            let shape = DocumentEditing.addShape(kind: kind, frame: frame, in: &doc)
+            newID = shape.id
+        }
+        if let newID {
+            selection = [newID]
+            selectedWaypoint = nil
+            groupStack = []
+        }
+        return newID
+    }
+
+    @discardableResult
+    func addImage(data: Data, frame: CGRect) -> UUID? {
+        var newID: UUID?
+        perform("addImage") { doc in
+            let shape = DocumentEditing.addImage(data: data, frame: frame, in: &doc)
+            newID = shape.id
+        }
+        if let newID {
+            selection = [newID]
+            selectedWaypoint = nil
+            groupStack = []
+        }
+        return newID
+    }
+
+    @discardableResult
+    func addConnector(from sourceID: UUID, sourceSide: PortSide, to targetID: UUID, targetSide: PortSide) -> UUID? {
+        var newID: UUID?
+        perform("addConnector") { doc in
+            let connector = DocumentEditing.addConnector(
+                source: ConnectorEndpoint(objectID: sourceID, side: sourceSide),
+                target: ConnectorEndpoint(objectID: targetID, side: targetSide),
+                in: &doc,
+                routing: .orthogonalAuto
+            )
+            newID = connector?.id
+        }
+        if let newID {
+            selection = [newID]
+            selectedWaypoint = nil
+        }
+        return newID
+    }
+
+    // MARK: Move / resize
+
+    func move(ids: Set<UUID>, by delta: CGSize, mergeKey: String? = nil) {
+        perform("move", mergeKey: mergeKey) { doc in
+            DocumentEditing.move(ids: ids, by: delta, in: &doc)
+        }
+    }
+
+    func nudgeSelection(dx: CGFloat, dy: CGFloat) {
+        let ids = DocumentEditing.topLevelSelection(selection, in: document)
+        guard !ids.isEmpty else { return }
+        let key = "nudge-" + ids.map(\.uuidString).sorted().joined(separator: ",")
+        perform("nudge", mergeKey: key) { doc in
+            DocumentEditing.move(ids: ids, by: CGSize(width: dx, height: dy), in: &doc)
+        }
+    }
+
+    func resizeShape(id: UUID, to frame: CGRect, mergeKey: String? = nil) {
+        perform("resize", mergeKey: mergeKey) { doc in
+            DocumentEditing.resizeShape(id: id, to: frame, in: &doc)
+        }
+    }
+
+    func scaleSelection(ids: Set<UUID>, from oldBounds: CGRect, to newBounds: CGRect, mergeKey: String? = nil) {
+        perform("scale", mergeKey: mergeKey) { doc in
+            DocumentEditing.scaleSelection(ids: ids, from: oldBounds, to: newBounds, in: &doc)
+        }
+    }
+
+    // MARK: Group (F1–F5)
+
+    func groupSelection() {
+        let ids = DocumentEditing.topLevelSelection(selection, in: document)
+        guard !ids.isEmpty else { return }
+        var gid: UUID?
+        perform("group") { doc in
+            gid = DocumentEditing.groupGraphics(ids: ids, in: &doc)
+        }
+        if let gid {
+            selection = [gid]
+            groupStack.removeAll()
+        }
+    }
+
+    func ungroupSelection() {
+        var revealed: Set<UUID> = []
+        perform("ungroup") { doc in
+            for id in self.selection where doc.group(withID: id) != nil {
+                revealed.formUnion(DocumentEditing.ungroup(groupID: id, in: &doc))
+            }
+        }
+        if !revealed.isEmpty {
+            selection = revealed
+        }
+    }
+
+    var canUngroup: Bool {
+        selection.contains { document.group(withID: $0) != nil }
+    }
+
+    func enterGroup(_ id: UUID) {
+        guard let group = document.group(withID: id) else { return }
+        groupStack.append(id)
+        selection = Set(group.children.map(\.id))
+    }
+
+    func exitGroup() {
+        guard let last = groupStack.popLast() else { return }
+        selection = [last]
+        selectedWaypoint = nil
+    }
+
+    // MARK: Alignment / distribution / z-order / auto layout
+
+    func alignSelection(_ mode: AlignMode) {
+        let ids = selection
+        perform("align") { doc in DocumentEditing.align(ids: ids, mode: mode, in: &doc) }
+    }
+
+    func distributeSelection(_ axis: DistributeAxis) {
+        let ids = selection
+        perform("distribute") { doc in DocumentEditing.distribute(ids: ids, axis: axis, in: &doc) }
+    }
+
+    func reorderSelection(_ operation: ZOrderOperation) {
+        let ids = selection
+        perform("zorder") { doc in DocumentEditing.reorder(ids: ids, operation: operation, in: &doc) }
+    }
+
+    private func selectedShapeIDSet() -> Set<UUID> {
+        let direct = selection.filter { document.shape(withID: $0) != nil }
+        return direct.isEmpty ? Set(editableShapeIDs) : Set(direct)
+    }
+
+    /// H1 一键自动布局（层级 / 树状）。
+    func autoLayoutHierarchical(direction: LayoutDirection = .topToBottom) {
+        let shapes = selectedShapeIDSet()
+        let scope: Set<UUID>? = shapes.isEmpty ? nil : shapes
+        perform("layout-hierarchical") { doc in
+            LayoutEngine.hierarchicalLayout(document: &doc, shapeIDs: scope, direction: direction)
+        }
+    }
+
+    /// H4 思维导图 / 径向布局。
+    func autoLayoutRadial() {
+        let shapes = selectedShapeIDSet()
+        let scope: Set<UUID>? = shapes.isEmpty ? nil : shapes
+        let root: UUID? = shapes.count == 1 ? shapes.first : nil
+        perform("layout-radial") { doc in
+            LayoutEngine.radialLayout(document: &doc, rootID: root, shapeIDs: scope)
+        }
+    }
+
+    /// H2 一键自动走线（选中连接线或全部连接线切换为自动优化正交折线）。
+    func autoRouteAll() {
+        let selected = selectedConnectorIDs
+        let scope: Set<UUID>? = selected.isEmpty ? nil : Set(selected)
+        perform("auto-route") { doc in
+            LayoutEngine.autoRouteAll(document: &doc, connectorIDs: scope)
+        }
+    }
+
+    /// H3 自动对齐与等距分布。
+    func autoArrangeSelection() {
+        let shapes = selectedShapeIDSet()
+        guard shapes.count >= 2 else { return }
+        perform("auto-arrange") { doc in
+            LayoutEngine.autoArrange(document: &doc, shapeIDs: shapes)
+        }
+    }
+
+    /// H5 自动连线：按文档顺序把选中的多个形状串成流程。
+    func autoConnectSelection() {
+        let ordered = document.allShapes().map(\.id).filter { selection.contains($0) }
+        guard ordered.count >= 2 else { return }
+        var created: [UUID] = []
+        perform("auto-connect") { doc in
+            created = LayoutEngine.autoConnect(document: &doc, shapeIDs: ordered)
+        }
+        if !created.isEmpty {
+            selection = Set(created)
+        }
+    }
+
+    // MARK: Viewport
+
+    func updateViewSize(_ size: CGSize) {
+        viewSize = size
+        if !didInitViewport && size.width > 0 && size.height > 0 {
+            didInitViewport = true
+            zoom = 1
+            pan = CGPoint(x: -size.width / 2, y: -size.height / 2)
+            if let content = DocumentRenderer.contentBounds(document: document), !content.isNull, !content.isEmpty {
+                zoomToFit()
+            }
+        }
+    }
+
+    func viewPoint(forCanvas p: CGPoint) -> CGPoint {
+        CGPoint(x: (p.x - pan.x) * zoom, y: (p.y - pan.y) * zoom)
+    }
+
+    func canvasPoint(forView p: CGPoint) -> CGPoint {
+        CGPoint(x: p.x / zoom + pan.x, y: p.y / zoom + pan.y)
+    }
+
+    var visibleCanvasRect: CGRect {
+        CGRect(x: pan.x, y: pan.y, width: viewSize.width / zoom, height: viewSize.height / zoom)
+    }
+
+    func zoomBy(_ factor: CGFloat, anchorViewPoint: CGPoint? = nil) {
+        let newZoom = min(8, max(0.05, zoom * factor))
+        let anchor = anchorViewPoint ?? CGPoint(x: viewSize.width / 2, y: viewSize.height / 2)
+        let canvasAtAnchor = CGPoint(x: pan.x + anchor.x / zoom, y: pan.y + anchor.y / zoom)
+        zoom = newZoom
+        pan = CGPoint(x: canvasAtAnchor.x - anchor.x / newZoom, y: canvasAtAnchor.y - anchor.y / newZoom)
+    }
+
+    func zoomIn() { zoomBy(1.25) }
+    func zoomOut() { zoomBy(0.8) }
+
+    func zoomActualSize() {
+        let center = canvasPoint(forView: CGPoint(x: viewSize.width / 2, y: viewSize.height / 2))
+        zoom = 1
+        pan = CGPoint(x: center.x - viewSize.width / 2, y: center.y - viewSize.height / 2)
+    }
+
+    func zoomToFit() {
+        guard viewSize.width > 0, viewSize.height > 0 else { return }
+        let bounds: CGRect?
+        if selection.isEmpty {
+            bounds = DocumentRenderer.contentBounds(document: document)
+        } else {
+            bounds = DocumentRenderer.bounds(of: selection, document: document)
+        }
+        guard let rect = bounds, rect.width > 0.5, rect.height > 0.5 else {
+            zoom = 1
+            pan = CGPoint(x: -viewSize.width / 2, y: -viewSize.height / 2)
+            return
+        }
+        let padding: CGFloat = 60
+        let fit = min((viewSize.width - padding * 2) / rect.width, (viewSize.height - padding * 2) / rect.height)
+        zoom = min(4, max(0.05, fit))
+        pan = CGPoint(x: rect.midX - viewSize.width / (2 * zoom), y: rect.midY - viewSize.height / (2 * zoom))
+    }
+
+    func centerOn(rect: CGRect) {
+        guard viewSize.width > 0 else { return }
+        pan = CGPoint(x: rect.midX - viewSize.width / (2 * zoom), y: rect.midY - viewSize.height / (2 * zoom))
+    }
+
+    // MARK: Text editing (D8 / E7)
+
+    func beginTextEditing(shapeID: UUID) {
+        guard let shape = document.shape(withID: shapeID) else { return }
+        selection = [shapeID]
+        selectedWaypoint = nil
+        textEditBuffer = shape.text
+        textEditTarget = .shape(shapeID)
+    }
+
+    func beginLabelEditing(connectorID: UUID) {
+        guard let connector = document.connector(withID: connectorID) else { return }
+        selection = [connectorID]
+        textEditBuffer = connector.label?.text ?? ""
+        textEditTarget = .connectorLabel(connectorID)
+    }
+
+    func commitTextEditing() {
+        guard let target = textEditTarget else { return }
+        let text = textEditBuffer
+        textEditTarget = nil
+        switch target {
+        case .shape(let id):
+            perform("text") { doc in
+                doc.updateShape(id: id) { $0.text = text }
+            }
+        case .connectorLabel(let id):
+            perform("label") { doc in
+                doc.updateConnector(id: id) { connector in
+                    if connector.label == nil {
+                        connector.label = ConnectorLabel(text: text, position: .middle)
+                    } else {
+                        connector.label?.text = text
+                    }
+                }
+            }
+        }
+    }
+
+    func cancelTextEditing() {
+        textEditTarget = nil
+        textEditBuffer = ""
+    }
+
+    // MARK: Shape style edits (J1–J3, G9)
+
+    private func updateSelectedShapes(kind: String = "style", mergeKey: String? = nil, _ transform: (inout ShapeObject) -> Void) {
+        let ids = Set(editableShapeIDs)
+        guard !ids.isEmpty else { return }
+        perform(kind, mergeKey: mergeKey) { doc in
+            DocumentEditing.updateShapes(ids: ids, in: &doc, transform)
+        }
+    }
+
+    func setFill(_ fill: FillStyle, mergeKey: String? = nil) {
+        if let color = fill.color { addRecentColor(color) }
+        updateSelectedShapes(mergeKey: mergeKey) { $0.fill = fill }
+    }
+
+    func setStrokeEnabled(_ enabled: Bool) {
+        updateSelectedShapes { shape in
+            if enabled {
+                if shape.stroke == nil {
+                    shape.stroke = StrokeStyle(color: RGBAColor(red: 0.24, green: 0.24, blue: 0.26), width: 1.5)
+                }
+            } else {
+                shape.stroke = nil
+            }
+        }
+    }
+
+    func setStrokeColor(_ color: RGBAColor, mergeKey: String? = nil) {
+        addRecentColor(color)
+        updateSelectedShapes(mergeKey: mergeKey) { shape in
+            var stroke = shape.stroke ?? StrokeStyle()
+            stroke.color = color
+            shape.stroke = stroke
+        }
+    }
+
+    func setStrokeWidth(_ width: Double, mergeKey: String? = nil) {
+        updateSelectedShapes(mergeKey: mergeKey) { shape in
+            var stroke = shape.stroke ?? StrokeStyle()
+            stroke.width = max(0, width)
+            shape.stroke = stroke
+        }
+    }
+
+    func setStrokeDash(_ dash: [Double], mergeKey: String? = nil) {
+        updateSelectedShapes(mergeKey: mergeKey) { shape in
+            var stroke = shape.stroke ?? StrokeStyle()
+            stroke.dash = dash
+            shape.stroke = stroke
+        }
+    }
+
+    func setShadowEnabled(_ enabled: Bool) {
+        updateSelectedShapes { shape in
+            shape.shadow = enabled ? ShadowStyle() : nil
+        }
+    }
+
+    func setShadowBlur(_ blur: Double, mergeKey: String? = nil) {
+        updateSelectedShapes(mergeKey: mergeKey) { shape in
+            var shadow = shape.shadow ?? ShadowStyle()
+            shadow.blur = max(0, blur)
+            shape.shadow = shadow
+        }
+    }
+
+    func setCornerRadius(_ radius: Double, mergeKey: String? = nil) {
+        updateSelectedShapes(mergeKey: mergeKey) { $0.cornerRadius = max(0, radius) }
+    }
+
+    func setOpacity(_ opacity: Double, mergeKey: String? = nil) {
+        updateSelectedShapes(mergeKey: mergeKey) { $0.opacity = min(1, max(0, opacity)) }
+    }
+
+    func setText(_ text: String, mergeKey: String? = nil) {
+        updateSelectedShapes(kind: "text", mergeKey: mergeKey) { $0.text = text }
+    }
+
+    private func updateSelectedTextStyle(kind: String = "textStyle", mergeKey: String? = nil, _ transform: (inout TextStyle) -> Void) {
+        let ids = Set(editableShapeIDs)
+        guard !ids.isEmpty else { return }
+        perform(kind, mergeKey: mergeKey) { doc in
+            DocumentEditing.updateShapes(ids: ids, in: &doc) { shape in
+                var style = shape.textStyle
+                transform(&style)
+                shape.textStyle = style
+            }
+        }
+    }
+
+    func setFontName(_ name: String) {
+        updateSelectedTextStyle(kind: "font") { $0.fontName = name }
+    }
+
+    func setFontSize(_ size: Double, mergeKey: String? = nil) {
+        updateSelectedTextStyle(mergeKey: mergeKey) { $0.fontSize = min(200, max(6, size)) }
+    }
+
+    func setBold(_ on: Bool) {
+        updateSelectedTextStyle { style in
+            style.isBold = on
+            style.fontName = Self.fontName(base: style.fontName, bold: on)
+        }
+    }
+
+    func setItalic(_ on: Bool) { updateSelectedTextStyle { $0.isItalic = on } }
+    func setUnderline(_ on: Bool) { updateSelectedTextStyle { $0.isUnderlined = on } }
+
+    func setTextColor(_ color: RGBAColor, mergeKey: String? = nil) {
+        addRecentColor(color)
+        updateSelectedTextStyle(mergeKey: mergeKey) { $0.color = color }
+    }
+
+    func setTextHorizontalAlignment(_ alignment: TextHorizontalAlignment) {
+        updateSelectedTextStyle(kind: "alignment") { $0.horizontalAlignment = alignment }
+    }
+
+    func setTextVerticalAlignment(_ alignment: TextVerticalAlignment) {
+        updateSelectedTextStyle(kind: "alignment") { $0.verticalAlignment = alignment }
+    }
+
+    /// Bold 切换时在 PingFang 常规/粗体字体名之间切换（其它字体保持不变，由渲染层加 trait）。
+    private static func fontName(base: String, bold: Bool) -> String {
+        if base.hasPrefix("PingFangSC") {
+            return bold ? "PingFangSC-Semibold" : "PingFangSC-Regular"
+        }
+        return base
+    }
+
+    // MARK: Connector edits (J4, E2–E5, E7, E10)
+
+    private func updateSelectedConnectors(kind: String = "connectorStyle", mergeKey: String? = nil, _ transform: (inout ConnectorObject) -> Void) {
+        let ids = Set(selectedConnectorIDs)
+        guard !ids.isEmpty else { return }
+        perform(kind, mergeKey: mergeKey) { doc in
+            DocumentEditing.updateConnectors(ids: ids, in: &doc, transform)
+        }
+    }
+
+    func setConnectorRouting(_ routing: ConnectorRouting) {
+        updateSelectedConnectors(kind: "routing") { $0.routing = routing }
+    }
+
+    /// 切换为手工正交折线：用当前解析出的折线中间点作为初始折点，画面不跳变。
+    func switchSelectedToManualRouting() {
+        let resolved = resolvedConnectors
+        updateSelectedConnectors(kind: "routing") { connector in
+            if connector.routing.isAuto, let r = resolved[connector.id] {
+                let inner = Array(r.points.dropFirst().dropLast())
+                connector.routing = .orthogonalManual(waypoints: inner)
+            }
+        }
+    }
+
+    func setConnectorColor(_ color: RGBAColor, mergeKey: String? = nil) {
+        addRecentColor(color)
+        updateSelectedConnectors(mergeKey: mergeKey) { $0.style.stroke.color = color }
+    }
+
+    func setConnectorWidth(_ width: Double, mergeKey: String? = nil) {
+        updateSelectedConnectors(mergeKey: mergeKey) { $0.style.stroke.width = min(20, max(0.5, width)) }
+    }
+
+    func setConnectorDash(_ dash: [Double], mergeKey: String? = nil) {
+        updateSelectedConnectors(mergeKey: mergeKey) { $0.style.stroke.dash = dash }
+    }
+
+    func setConnectorCornerRadius(_ radius: Double, mergeKey: String? = nil) {
+        updateSelectedConnectors(mergeKey: mergeKey) { $0.style.stroke.cornerRadius = min(40, max(0, radius)) }
+    }
+
+    func setConnectorStartArrow(_ arrow: ArrowStyle) {
+        updateSelectedConnectors { $0.style.startArrow = arrow }
+    }
+
+    func setConnectorEndArrow(_ arrow: ArrowStyle) {
+        updateSelectedConnectors { $0.style.endArrow = arrow }
+    }
+
+    func addConnectorLabel() {
+        updateSelectedConnectors(kind: "label") { connector in
+            if connector.label == nil {
+                connector.label = ConnectorLabel(text: "标签", position: .middle)
+            }
+        }
+    }
+
+    func setConnectorLabelPosition(_ position: ConnectorLabelPosition) {
+        updateSelectedConnectors(kind: "label") { $0.label?.position = position }
+    }
+
+    func setConnectorLabelText(_ text: String) {
+        updateSelectedConnectors(kind: "label") { $0.label?.text = text }
+    }
+
+    func removeConnectorLabel() {
+        updateSelectedConnectors(kind: "label") { $0.label = nil }
+    }
+
+    // MARK: Waypoints (E5)
+
+    private func orthogonalize(_ points: [CGPoint]) -> [CGPoint] {
+        guard points.count > 2 else { return points }
+        var out: [CGPoint] = [points[0]]
+        for i in 1..<points.count {
+            let prev = out[out.count - 1]
+            let cur = points[i]
+            if abs(prev.x - cur.x) > 0.5 && abs(prev.y - cur.y) > 0.5 {
+                let elbow: CGPoint
+                if out.count >= 2 {
+                    let before = out[out.count - 2]
+                    if abs(before.x - prev.x) < 0.5 {
+                        elbow = CGPoint(x: prev.x, y: cur.y)
+                    } else {
+                        elbow = CGPoint(x: cur.x, y: prev.y)
+                    }
+                } else {
+                    elbow = CGPoint(x: cur.x, y: prev.y)
+                }
+                out.append(elbow)
+            }
+            out.append(cur)
+        }
+        return OrthogonalRouter.simplify(out)
+    }
+
+    func addWaypoint(to connectorID: UUID, near point: CGPoint) {
+        guard let connector = document.connector(withID: connectorID) else { return }
+        let resolved = resolvedConnectors[connectorID]
+        let start = resolved?.startPoint ?? .zero
+        let end = resolved?.endPoint ?? .zero
+        let current: [CGPoint]
+        switch connector.routing {
+        case .orthogonalManual(let waypoints):
+            current = [start] + waypoints + [end]
+        case .orthogonalAuto:
+            current = resolved?.points ?? [start, end]
+        }
+        let updated = OrthogonalRouter.insertWaypoint(near: point, in: current)
+        let inner = Array(updated.dropFirst().dropLast())
+        guard inner != connector.routing.waypoints || connector.routing.isAuto else { return }
+        perform("waypoint") { doc in
+            doc.updateConnector(id: connectorID) { c in
+                c.routing = .orthogonalManual(waypoints: inner)
+            }
+        }
+    }
+
+    func removeWaypoint(from connectorID: UUID, at index: Int) {
+        guard let connector = document.connector(withID: connectorID),
+              case .orthogonalManual(let waypoints) = connector.routing,
+              index >= 0, index < waypoints.count else { return }
+        let resolved = resolvedConnectors[connectorID]
+        let start = resolved?.startPoint ?? .zero
+        let end = resolved?.endPoint ?? .zero
+        let current = [start] + waypoints + [end]
+        let updated = OrthogonalRouter.removePoint(at: index + 1, in: current)
+        let inner = Array(updated.dropFirst().dropLast())
+        perform("waypoint") { doc in
+            doc.updateConnector(id: connectorID) { c in
+                c.routing = .orthogonalManual(waypoints: inner)
+            }
+        }
+        selectedWaypoint = nil
+    }
+
+    /// 拖动折点（E5）。候选点可能与相邻段不再正交，这里自动补肘点保持正交折线。
+    func moveWaypoint(of connectorID: UUID, at index: Int, to point: CGPoint, mergeKey: String? = nil) {
+        guard let connector = document.connector(withID: connectorID),
+              case .orthogonalManual(var waypoints) = connector.routing,
+              index >= 0, index < waypoints.count else { return }
+        let resolved = resolvedConnectors[connectorID]
+        let start = resolved?.startPoint ?? .zero
+        let end = resolved?.endPoint ?? .zero
+        waypoints[index] = point
+        let full = orthogonalize([start] + waypoints + [end])
+        let inner = Array(full.dropFirst().dropLast())
+        perform("waypoint", mergeKey: mergeKey ?? "waypoint-\(connectorID.uuidString)-\(index)") { doc in
+            doc.updateConnector(id: connectorID) { c in
+                c.routing = .orthogonalManual(waypoints: inner)
+            }
+        }
+    }
+
+    // MARK: D19 style presets / clipboard / eyedropper
+
+    func applyShapePreset(_ preset: ShapeStylePreset) {
+        updateSelectedShapes(kind: "preset") { shape in
+            shape.fill = preset.fill
+            shape.stroke = preset.stroke
+            shape.textStyle.color = preset.textColor
+        }
+        if let color = preset.fill.color { addRecentColor(color) }
+    }
+
+    func copyStyle() {
+        if let shape = selectedShapes.first {
+            styleClipboard = StyleSnapshot(
+                fill: shape.fill,
+                stroke: shape.stroke,
+                shadow: shape.shadow,
+                cornerRadius: shape.cornerRadius,
+                opacity: shape.opacity,
+                textStyle: shape.textStyle
+            )
+            statusMessage = "已复制样式"
+        } else if let connector = selectedConnectors.first {
+            connectorStyleClipboard = connector.style
+            statusMessage = "已复制样式"
+        }
+    }
+
+    var canPasteStyle: Bool {
+        styleClipboard != nil || connectorStyleClipboard != nil
+    }
+
+    func pasteStyle() {
+        if let snap = styleClipboard, !editableShapeIDs.isEmpty {
+            updateSelectedShapes(kind: "pasteStyle") { shape in
+                shape.fill = snap.fill
+                shape.stroke = snap.stroke
+                shape.shadow = snap.shadow
+                shape.cornerRadius = snap.cornerRadius
+                shape.opacity = snap.opacity
+                shape.textStyle = snap.textStyle
+            }
+        }
+        if let style = connectorStyleClipboard, !selectedConnectorIDs.isEmpty {
+            updateSelectedConnectors(kind: "pasteStyle") { $0.style = style }
+        }
+    }
+
+    func beginEyedropper() {
+        eyedropperActive = true
+        statusMessage = "吸管：点选一个形状取样式"
+    }
+
+    /// 吸管模式下点击/选中形状时由画布调用。
+    @discardableResult
+    func eyedropperPick(shapeID: UUID) -> Bool {
+        guard eyedropperActive else { return false }
+        eyedropperActive = false
+        guard let source = document.shape(withID: shapeID) else { return true }
+        let snap = StyleSnapshot(
+            fill: source.fill,
+            stroke: source.stroke,
+            shadow: source.shadow,
+            cornerRadius: source.cornerRadius,
+            opacity: source.opacity,
+            textStyle: source.textStyle
+        )
+        let targets = editableShapeIDs.filter { $0 != shapeID }
+        if !targets.isEmpty {
+            let ids = Set(targets)
+            perform("eyedropper") { doc in
+                DocumentEditing.updateShapes(ids: ids, in: &doc) { shape in
+                    shape.fill = snap.fill
+                    shape.stroke = snap.stroke
+                    shape.shadow = snap.shadow
+                    shape.cornerRadius = snap.cornerRadius
+                    shape.opacity = snap.opacity
+                    shape.textStyle = snap.textStyle
+                }
+            }
+            statusMessage = "已套用样式"
+        } else {
+            styleClipboard = snap
+            selection = [shapeID]
+            statusMessage = "已取样式：选中其它形状后点「粘贴样式」"
+        }
+        return true
+    }
+
+    func addRecentColor(_ color: RGBAColor) {
+        guard color.alpha > 0.01 else { return }
+        recentColors.removeAll { $0 == color }
+        recentColors.insert(color, at: 0)
+        if recentColors.count > 8 { recentColors.removeLast(recentColors.count - 8) }
+    }
+
+    // MARK: Search (K4)
+
+    func runSearch() {
+        searchHits = DocumentSearch.search(searchQuery, in: document)
+    }
+
+    func selectSearchHit(_ hit: SearchHit) {
+        selection = [hit.objectID]
+        selectedWaypoint = nil
+        groupStack = []
+        centerOn(rect: hit.anchorRect.expanded(by: 120))
+    }
+
+    // MARK: Export (A2)
+
+    func exportPNGData(area: PNGExportOptions.Area, background: PNGExportOptions.Background) -> Data? {
+        let options = PNGExportOptions(area: area, background: background, scale: 2)
+        return PNGRenderer.renderPNGData(document: document, options: options)
+    }
+
+    func exportPreviewCGImage(area: PNGExportOptions.Area, background: PNGExportOptions.Background) -> CGImage? {
+        let options = PNGExportOptions(area: area, background: background, scale: 2)
+        return PNGRenderer.renderCGImage(document: document, options: options)
+    }
+}

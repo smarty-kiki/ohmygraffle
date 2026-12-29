@@ -30,11 +30,37 @@ public enum OmnidraftFile {
 
     /// Encode a document to `.omnidraft` bytes (deterministic, human-readable JSON).
     public static func encode(_ document: OmniDocument) throws -> Data {
-        fatalError("TODO: OmnidraftFile.encode")
+        let container = Container(format: formatIdentifier, version: currentVersion, document: document)
+        let encoder = JSONEncoder()
+        // Sorted keys + pretty printing => byte-for-byte deterministic output.
+        encoder.outputFormatting = [.sortedKeys, .prettyPrinted]
+        return try encoder.encode(container)
     }
 
     /// Decode & validate `.omnidraft` bytes.
     public static func decode(_ data: Data) throws -> OmniDocument {
-        fatalError("TODO: OmnidraftFile.decode")
+        guard !data.isEmpty else {
+            throw OmnidraftError.invalidData("空文件")
+        }
+
+        let container: Container
+        do {
+            container = try JSONDecoder().decode(Container.self, from: data)
+        } catch let error as DecodingError {
+            throw OmnidraftError.malformedJSON(String(describing: error))
+        } catch {
+            throw OmnidraftError.malformedJSON(String(describing: error))
+        }
+
+        guard container.format == formatIdentifier else {
+            throw OmnidraftError.invalidData("format=\(container.format)")
+        }
+        guard container.version >= 1 else {
+            throw OmnidraftError.invalidData("version=\(container.version)")
+        }
+        guard container.version <= currentVersion else {
+            throw OmnidraftError.unsupportedVersion(container.version)
+        }
+        return container.document
     }
 }
