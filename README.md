@@ -1,81 +1,211 @@
-# ohmygraffle
+# OhMyGraffle
 
-macOS 原生（Swift / SwiftUI + AppKit）的图表绘制工具，OmniGraffle 的简化版，核心场景为**概念图 / 流程图**。
+![OhMyGraffle 图标](OhMyGraffle/Resources/Assets.xcassets/AppIcon.appiconset/icon_256x256.png)
 
-- 单画布、无限空间（无多画布 / 画板）
-- 原生文件格式 `.graffle`（与 OmniGraffle 兼容的 ZIP 包：二进制 `data.plist` + `preview.jpeg` + 可选 `image<N>.png`，并附带无损快照条目 `ohmygraffle.json`）：本应用保存的文件可直接用 OmniGraffle 打开；OmniGraffle 保存的 `.graffle` 也可打开（不支持的类/属性自动忽略）
-- 形状（矩形 / 圆角矩形 / 菱形 / 文字块 / 泳道 / 图片）、连接线（正交折线：自动优化 / 手工折点）、**分组**（可嵌套）；数据模型保留图层树，界面不提供单独的图层面板
-- 自研 **D20 自动排列连接点**：同一节点某条边上多条连接线时，连接点集中在该边中部、间距均匀，换边 / 增删连线自动重排
-- 自动布局（层级向下 / 向右、思维导图、网格布局、一键自动走线、自动连线）、搜索、右侧属性浮层（类型 tab、对齐与分布、层级与组合拖拽排序、自动布局）、样式预设 / 吸管 / 调色板、快捷键可自定义
-- 复制选中元素时，同时把透明底 2x PNG（以及 TIFF）写入剪贴板，可直接粘贴到其它应用（不提供独立的导出 PNG 面板）
-- 撤销 / 重做：⌘Z 合并撤销（同类连续操作合并为一步）、⌘⌥Z 逐步撤销、⌘⇧Z 重做
+![CI](https://github.com/smarty-kiki/ohmygraffle/actions/workflows/ci.yml/badge.svg)
+![Release](https://github.com/smarty-kiki/ohmygraffle/actions/workflows/release.yml/badge.svg)
 
-需求定稿见 [`docs/REQUIREMENTS.md`](docs/REQUIREMENTS.md)，架构见 [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)。
+**OhMyGraffle** 是一款用 **Swift / SwiftUI + AppKit** 原生实现的 macOS 概念图与流程图工具，定位为 **OmniGraffle 的轻量简化版**：保留画流程图真正需要的形状、连接线、分组、自动布局和属性编辑能力，去掉学习成本高、使用频率低的复杂功能，同时**原生读写 `.graffle` 文件，与 OmniGraffle 双向兼容**。
 
-## 目录结构
+> 最新版本：**1.0.0** · [下载 Release](https://github.com/smarty-kiki/ohmygraffle/releases/latest) · 支持 macOS 14+ · Universal（Apple Silicon + Intel）
 
-```
-ohmygraffle/
-├── docs/                         需求定稿与架构文档
-├── Core/                         OhMyGraffleCore（本地 Swift Package，纯 Swift + CoreGraphics/CoreText/ImageIO）
-│   ├── Sources/OhMyGraffleCore/
-│   │   ├── Model/                OmniDocument / Canvas / LayerNode / Graphic / ShapeObject / ConnectorObject / Style / 几何工具
-│   │   ├── Geometry/             ConnectionPointCalculator(D20) / OrthogonalRouter(E2b) / ConnectionResolver(E7)
-│   │   ├── Layout/               LayoutEngine(H1–H5)
-│   │   ├── Editing/              DocumentEditing / UndoHistory(A6)
-│   │   ├── File/                 OmnidraftFile / OmniGraffleArchive / ZipArchive（.graffle 读写）
-│   │   ├── Export/               DocumentRenderer(共享渲染器) / PNGRenderer(2x PNG 渲染)
-│   │   └── Search/               DocumentSearch(K4)
-│   └── Tests/OhMyGraffleCoreTests/   135 个 Core 单元测试（XCTest，macOS 直接可跑）
-├── OhMyGraffle/                  macOS App（SwiftUI 外壳 + AppKit 画布）
-│   ├── App/                      OhMyGraffleApp(DocumentGroup) / OmnidraftDocument(FileDocument) / EditorModel / Shortcuts / WindowFramePersistence
-│   ├── Canvas/                   CanvasNSView(绘制 + 鼠标键盘交互) / MinimapView
-│   └── Views/                    EditorRootView / InspectorPanel / InlineSearchBar / ShortcutsSettingsView / TextEditArea
-├── Config/Info.plist             文档类型与 .graffle UTI
-└── OhMyGraffle.xcodeproj
-```
+---
 
-## 构建与测试
+## 为什么选择 OhMyGraffle
 
-```bash
-# 1) Core 单元测试（macOS 本机直接运行）
-cd Core && swift test
+### 1. 真正的 macOS 原生应用，轻快直接
 
-# 2) 构建 macOS App
-xcodebuild -project OhMyGraffle.xcodeproj -scheme OhMyGraffle \
-  -destination 'platform=macOS' -configuration Debug CODE_SIGNING_ALLOWED=NO build
+- 纯 Swift 实现：**SwiftUI** 负责外壳与属性浮层，**AppKit** 负责画布交互，**CoreGraphics / CoreText** 负责绘制，不依赖 Electron、WebView 或浏览器运行时。
+- 单画布无限空间，没有画板 / 多画布切换的负担；滚轮 / 双指平移、捏合或 ⌘滚轮缩放、标尺坐标读数和小地图一应俱全。
+- 命令全部围绕键盘设计：按住式工具快捷键、直接打字编辑、方向键微调、可自定义快捷键，让高频操作尽量不离开键盘。
 
-# 或者直接用 Xcode 打开 OhMyGraffle.xcodeproj 运行
-open OhMyGraffle.xcodeproj
-```
+### 2. 与 OmniGraffle 双向兼容的 `.graffle`
+
+- 保存为真正的 OmniGraffle 兼容 `.graffle` 包：二进制 `data.plist`、`preview.jpeg` 预览图、内嵌 `image<N>.png`，并附带 `ohmygraffle.json` 无损快照。
+  - 本应用保存的 `.graffle` 可直接用 OmniGraffle 打开；
+  - OmniGraffle 保存的 `.graffle` 也可在本应用中打开（不支持的类与属性安全忽略）；
+  - 旧版 JSON 文档容器仍可读取。
+- 应用声明自己的 `.graffle` UTI（`com.ohmygraffle.graffle`）并兼容 OmniGraffle UTI，**不依赖本机是否安装 OmniGraffle**。
+- 属性浮层、路由、标签、分组等完整模型保存在无损快照中，本应用内往返不丢信息。
+
+> 兼容边界：OmniGraffle 的复杂特性（如多画板、型版、表格、旋转、母版等）不在本应用支持范围内；跨 OmniGraffle 保存后，图层会拍平、连接线标签会作为独立文本形状存在、泳道按矩形处理。详见 [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)。
+
+### 3. 为流程图而生的连接线与 D20 自动连接点
+
+- **只有正交折线**：自动优化走线（绕开障碍、自动选择最优路径）与手工折线（拖动、增加、删除折点）两种模式。
+- **自研 D20 自动排列连接点**：同一节点同一条边上的多条连接线，会自动集中在该边中部并**等距排布**；增删连接线、换边或移动形状都会实时重排，不需要手动对齐端点。
+- **连接边自动换面**：自动优化连接线会根据两个形状的相对方向自动选择所在边（上 / 下 / 左 / 右），移动形状时边走线自动跟随。
+- **三位置文字标签**：起点附近 / 正中 / 终点附近三个独立标签，点击线段三段即可添加或编辑，清空文字即删除；支持多标签与独立样式。
+- 起点 / 终点箭头、颜色、粗细、虚线 / 点线、拐角圆角、透明度均可按单条或批量连接线调整。
+
+### 4. 高效且符合直觉的绘制交互
+
+- **D 形状模式**：按住 `D` 进入形状模式，在画布任意位置点击即可创建形状；按住 `D` 期间按 `↑ / ↓` 切换矩形、圆角矩形、菱形、横向 / 纵向泳道。
+  - 若已选中同种形状，复制其样式与尺寸；不同种形状则只复制样式，不复制尺寸；
+  - 新形状自动用连接线连接到所有选中形状，连续点击即可链式绘制流程图；
+  - 松开 `D` 立即回到选择模式。
+- **按住式模式切换**：`V` 选择、`D` 形状、`C` 连接线、`T` 文本、`空格` 抓手；按住生效、松开复位，不需要手动切回选择工具。工具栏上的模式按钮点击会展示提示，避免误触改变状态。
+- **直接打字编辑**：选中单个形状 / 文本框后直接打字，会清空原文并以输入字符立即进入编辑弹层；选中单个连接线后直接打字会编辑它的标签；点击已有标签进入编辑并全选原文，可直接替换。
+- **文字排版**：字体、字号、粗体 / 斜体 / 下划线、文字颜色、九宫格水平 + 垂直对齐；支持双击编辑、自动换行。
+- **智能辅助**：拖动时显示对齐参考线与网格吸附；连续方向键移动 10 像素、`⇧` + 方向键 1 像素；窗口位置与尺寸跨启动记忆。
+
+### 5. 一键整理，自动布局覆盖常见图形场景
+
+在右侧属性浮层（选中 ≥2 个形状类对象时）直接执行：
+
+- **层级布局（向下 / 向右）**：按连接关系自动分层与排布，类似 Graphviz dot；
+- **思维导图布局**：以最早创建的形状为根节点居中，分支向左右两侧均衡展开；
+- **网格布局**：根据文字最多的形状统一计算所有形状尺寸（≤6 字单行、>6 字恰好两行），再按当前包围区域均匀铺满网格；
+- **一键自动走线**：将连接线切换为自动优化正交折线；
+- **自动连线**：按文档顺序把多个形状串成流程；
+- 另有**对齐（6 方向）与等距分布**、**层级与组合**拖拽排序和创建 / 解散分组。
+
+### 6. 聚焦“下一步可执行操作”的属性浮层
+
+- 选中元素后显示与当前选择匹配的操作卡片，未选中时不展示无关的预设与调色板。
+- 多选时顶部出现类型 tab：`全部` 以及按类型计数的 tab（如 `矩形 2`、`线条 1`、`文字 1`）；切换 tab 后只编辑该类型元素。
+- 批量和单品属性编辑：位置 / 尺寸 / 圆角 / 透明度，填充、描边、阴影，文字内容与排版，连接线走向与连接边、箭头、颜色、粗细、虚实与拐角。
+- 调色板、样式预设、最近使用颜色与吸管取色；连接线批量设置与单条设置保持同一套控件。
+- 属性浮层头部固定、内容独立滚动，tab 不会随内容滚走。
+
+### 7. 搜索、撤销重做与复制粘贴都贴合日常习惯
+
+- **内联搜索**：工具栏放大镜 / `⌘F` 展开即聚焦，回车搜索并显示 `1/N`，继续回车在结果间循环跳转；清空 / 收起后焦点自动还给画布。搜索覆盖形状文字与所有连接线标签，文档变化后结果自动刷新。
+- **多步撤销重做**：`⌘Z` 合并同类连续操作（如连续 20 次移动一次撤销），`⌘⌥Z` 逐步撤销，`⌘⇧Z` 重做；撤销栈记录完整文档快照。
+- **复制为透明 PNG**：选中元素按 `⌘C`，应用内保留可编辑 JSON；同时把透明底 2x PNG（以及 TIFF 回退）写入系统剪贴板，可直接粘贴到其它应用，无需额外导出面板。
+- **粘贴智能处理**：在单选形状 / 文本框时粘贴文字会直接替换其文字；粘贴图片会作为图片形状插入到最后一次鼠标点击位置；否则粘贴为新的文本框。
+- **完整快捷键设置**：应用菜单「OhMyGraffle › 快捷键设置…」（`⌘,`）提供分类侧栏、搜索过滤、按键录制、冲突检测、单项恢复默认与全部恢复；系统 Edit 菜单（撤销 / 重做 / 剪切 / 复制 / 粘贴 / 删除 / 全选）也跟着自定义快捷键动态更新。
+
+### 8. 工程化与持续交付
+
+- **本地 Swift Package**：`OhMyGraffleCore` 包含模型、几何、路由、布局、编辑、文件、渲染、搜索等纯 Swift 模块，**135 个 XCTest 单元测试**可直接在 macOS 运行。
+- **GitHub Actions CI**：每次推送 `main` 或 PR 自动运行 Core 测试并构建 Debug 版 App。
+- **GitHub Actions Release**：推送 `vX.Y.Z` tag 自动运行测试、构建 **Universal（arm64 + x86_64）** Release、校验版本与签名、生成 DMG / ZIP / `SHA256SUMS.txt`，并自动发布 GitHub Release（支持发布说明文件与自动生成 notes）。
+- 完整发布流程见 [`docs/RELEASING.md`](docs/RELEASING.md)。
+
+---
+
+## 下载与安装
+
+前往 [Releases](https://github.com/smarty-kiki/ohmygraffle/releases/latest) 下载：
+
+| 文件 | 说明 |
+|---|---|
+| `OhMyGraffle-1.0.0-macOS-universal.dmg` | 推荐：打开后拖入 Applications 安装 |
+| `OhMyGraffle-1.0.0-macOS-universal.zip` | 解压即用的 App 压缩包 |
+| `SHA256SUMS.txt` | 下载文件校验和 |
+
+- **系统要求**：macOS 14.0 或更高版本；Universal 二进制支持 Apple Silicon 与 Intel Mac。
+- **签名说明**：当前 Release 使用 ad-hoc 签名，未经过 Apple Developer ID 公证。首次打开请右键点击 App →「打开」，或执行：
+  ```bash
+  xattr -dr com.apple.quarantine /Applications/OhMyGraffle.app
+  ```
+
+---
+
+## 功能速览
+
+- 形状：矩形、圆角矩形、菱形、纯文字块、横向 / 纵向泳道、图片
+- 连接线：自动优化正交折线、手工折线 / 折点、D20 自动连接点、三位置标签、箭头、虚线 / 点线、拐角圆角
+- 分组：创建 / 解散、嵌套分组、进入组内编辑、整组移动 / 缩放
+- 画布：无限空间、网格与吸附、智能对齐参考线、标尺、坐标读数、小地图、适应内容 / 100% / 缩放
+- 编辑：选择 / 框选 / 多选、复制 / 剪切 / 粘贴 / 删除、对齐 / 分布、层级拖拽排序、吸管、调色板、样式预设
+- 自动布局：层级向下 / 向右、思维导图、网格布局、一键自动走线、自动连线
+- 文档：OmniGraffle 兼容 `.graffle` 读写、自动保存、窗口 frame 记忆、新 / 打开 / 保存 / 另存、文档标题菜单
+- 快捷键：按住式工具快捷键、D 形状模式、文字与标签编辑、搜索、39 项可自定义操作与动态系统 Edit 菜单
+
+不支持 / 明确不做：多画布 / 画板、旋转 / 翻转、渐变填充、型版库、自由绘制多边形、只读演示模式、图层显示 / 隐藏与锁定、模板、中英文切换、iPad 分屏、插件 / 脚本。
+
+---
 
 ## 默认快捷键
 
 | 快捷键 | 功能 |
 |---|---|
-| V（按住） | 选择模式（默认模式） |
-| D（按住） | 形状模式：按住后在画布上点击创建形状；按住期间按 ↑ / ↓ 切换形状种类；松开回到选择模式。若已选中形状且与所选形状同种，复制其样式与尺寸；若种类不同，只复制颜色/边线/阴影等样式、不复制尺寸；自动连到所有选中形状（连续点击可链式创建） |
-| C（按住） | 连接线模式：按住从形状拖到另一个形状，松开回到选择模式 |
-| T（按住） | 文本模式：按住点击画布创建文本框，松开回到选择模式 |
-| 空格（按住） | 抓手：鼠标拖拽平移画布，松开回到选择模式（可在快捷键设置中修改） |
-| 方向键 / ⇧ + 方向键 | 移动选中对象 10 像素 / 1 像素（连续移动合并为一次撤销） |
-| ⌘Z / ⌘⌥Z / ⌘⇧Z | 合并撤销 / 逐步撤销 / 重做 |
-| ⌫ | 删除（选中折点时删除折点） |
-| ⌘C / ⌘X / ⌘V / ⌘A | 复制（同时写入透明 PNG）/ 剪切 / 粘贴 / 全选 |
-| ⌘G / ⇧⌘G | 创建分组 / 解散分组 |
-| ⌘+ / ⌘- / ⌘0 / ⌘1 | 放大 / 缩小 / 100% / 适应内容 |
-| Esc | 取消文字编辑 / 取消吸管 / 退出分组 / 取消选择 / 折叠搜索 |
+| `V`（按住） | 选择模式 |
+| `D`（按住） | 形状模式：点击画布创建形状；按住期间 `↑ / ↓` 切换形状种类；松开回到选择模式 |
+| `C`（按住） | 连接线模式：从形状拖到另一个形状创建连接线 |
+| `T`（按住） | 文本模式：点击或拖动创建文本框 |
+| `空格`（按住） | 抓手：拖拽平移画布（可在快捷键设置中修改） |
+| `↑ ↓ ← →` / `⇧ + 方向键` | 移动选中对象 10 像素 / 1 像素（连续移动合并撤销） |
+| `⌘Z` / `⌘⌥Z` / `⌘⇧Z` | 合并撤销 / 逐步撤销 / 重做 |
+| `⌫` | 删除选中对象（选中折点时删除折点） |
+| `⌘C` / `⌘X` / `⌘V` / `⌘A` | 复制（同时写入透明 PNG）/ 剪切 / 粘贴 / 全选 |
+| `⌘G` / `⇧⌘G` | 创建分组 / 解散分组 |
+| `⌘+` / `⌘-` / `⌘0` / `⌘1` | 放大 / 缩小 / 100% / 适应内容 |
+| `Esc` | 取消文字编辑 / 取消吸管 / 退出分组 / 取消选择 / 折叠搜索 |
+| `⌘,` | 打开快捷键设置 |
 
-以上模式键都是「按住生效、松开回到默认选择模式」；顶部工具栏的五个模式按钮点击只弹提示，不会切换模式。快捷键可在应用菜单「OhMyGraffle › 快捷键设置…」（⌘,）中自定义并自动保存。
+完整快捷键列表、冲突规则与固定快捷键说明可在应用内「OhMyGraffle › 快捷键设置…」查看。
+
+---
 
 ## 常用操作
 
-- **形状**：按住 D 时顶部「形状」按钮显示当前形状与 ↑↓ 符号，按方向键上 / 下切换形状（每次按 D 都从第一个「矩形」开始，松开 D 回到选择并重置）；在画布上点击即可在点击位置创建形状。文字工具 T 点击或拖动创建文本框。
-- **连接线**：按住 C 后从一个形状拖到另一个形状（相同形状即自环），自动吸附连接点；选中连接线可在右侧浮层切换自动优化 / 手工折线、设置连接边、箭头和线条样式。
-- **折点**：选中连接线 → 属性浮层切到「手工折线」；双击连接线加折点，拖动折点手柄移动，选中折点按 ⌫ 删除。
-- **文字标签**：点击已选中连接线的起点 / 正中 / 终点三段添加或编辑对应标签；双击自动优化连接线也可添加标签；点击已有标签进入编辑（原文全选，可直接打字替换或清空删除）；单选连接线后直接打字会编辑其标签。
-- **文字编辑**：双击形状 / 文本框编辑；选中单个形状或文本框后直接打字会清空原文并以输入字符开始编辑；Esc 或「取消」取消，退出后空文本框自动移除。
-- **分组**：⌘G / ⇧⌘G；右键菜单仅在选中 ≥2 个形状类对象时显示「创建分组」、仅单选 1 个分组时显示「解散分组」；双击分组进入组内编辑，Esc 或「退出分组」返回。
-- **搜索**：点击工具栏放大镜（或 ⌘F）展开搜索框，输入后回车执行并显示 `1/N`，继续回车循环跳转结果；Esc 或 × 清空并收起，焦点返回画布。
-- **属性浮层**：选中元素后显示「下一步可执行的操作」；多选时按类型 tab（全部 / 各类型计数）筛选可编辑属性；≥2 个形状类对象时在「全部」tab 提供对齐与分布、层级与组合拖拽排序、自动布局（层级 / 思维导图 / 网格布局 / 自动走线 / 自动连线）。
-- **复制为图片**：选中元素按 ⌘C，剪贴板同时写入本应用内部数据与透明底 PNG（2x）及 TIFF，可粘贴到其它应用。
+- **D 形状模式**：按住 `D`，顶部「形状」按钮显示当前形状与 ↑↓ 符号；每次按 `D` 从矩形开始，按住期间 `↑ / ↓` 循环切换五种形状；点击画布在点击位置创建形状并自动连接到当前选中的形状。
+- **文字编辑**：双击形状 / 文本框进入编辑；选中单个形状 / 文本框后直接打字会清空原文并以该字符开始编辑；`Esc` 或「取消」放弃修改；空文本框退出编辑后自动移除。
+- **连接线标签**：选中连接线后点击线段起点 / 正中 / 终点三段之一，在对应位置添加或编辑标签；点击已有标签时原文全选，可直接打字替换，清空文字即删除标签；双击自动优化连接线也可添加标签；单选连接线后直接打字会编辑其标签。
+- **手工折线**：属性浮层将连接线切到「手工折线」；双击连接线添加折点，拖动折点手柄调整，选中折点按 `⌫` 删除；修改连接边时保留已有折点并自动补正交拐角。
+- **分组**：`⌘G` / `⇧⌘G`；右键菜单仅在选中 ≥2 个形状类对象时显示「创建分组」、仅单选 1 个分组时显示「解散分组」；双击分组进入组内编辑。
+- **搜索**：点击工具栏放大镜 / `⌘F` 展开，回车执行并显示 `1/N`，继续回车循环跳转；`Esc` 或 `×` 清空收起并把焦点还给画布。
+- **属性浮层**：通过工具栏最右侧按钮或快捷键显示 / 隐藏；选中元素后按类型 tab 查看可执行的下一步操作；多选 ≥2 个形状类对象时在「全部」tab 提供对齐与分布、层级与组合拖拽、自动布局。
+- **复制为图片**：选中元素按 `⌘C`，可直接粘贴到其它应用得到透明底 2x PNG。
+
+---
+
+## 架构与目录
+
+```
+ohmygraffle/
+├── .github/workflows/             ci.yml（CI 测试/构建）、release.yml（tag 自动发布）
+├── Config/Info.plist              文档类型、自有 .graffle UTI 与 OmniGraffle UTI 兼容声明
+├── OhMyGraffle/                   macOS App（SwiftUI 外壳 + AppKit 画布）
+│   ├── App/                       OhMyGraffleApp / OmnidraftDocument / EditorModel / Shortcuts / WindowFramePersistence
+│   ├── Canvas/                    CanvasNSView（绘制 + 鼠标键盘交互）/ MinimapView
+│   ├── Views/                     EditorRootView / InspectorPanel / InlineSearchBar / ShortcutsSettingsView / TextEditArea
+│   └── Resources/Assets.xcassets  应用图标
+├── Core/                          OhMyGraffleCore（本地 Swift Package，纯 swift + CoreGraphics/CoreText/ImageIO）
+│   ├── Sources/OhMyGraffleCore/
+│   │   ├── Model/                 OmniDocument / Canvas / LayerNode / Graphic / ShapeObject / ConnectorObject / Style
+│   │   ├── Geometry/              ConnectionPointCalculator(D20) / OrthogonalRouter / ConnectionResolver
+│   │   ├── Layout/                LayoutEngine（层级 / 思维导图 / 网格 / 自动连线 / 自动走线）
+│   │   ├── Editing/               DocumentEditing / UndoHistory
+│   │   ├── File/                  OmnidraftFile / OmniGraffleArchive / ZipArchive
+│   │   ├── Export/                DocumentRenderer / PNGRenderer
+│   │   └── Search/                DocumentSearch
+│   └── Tests/OhMyGraffleCoreTests/ 135 个 XCTest 单元测试
+├── scripts/build-release.sh       通用 Universal Release 构建、打包 DMG/ZIP 与校验和脚本
+├── release-notes/                 版本发布说明（vX.Y.Z.md，供 Release workflow 使用）
+├── docs/                          REQUIREMENTS / ARCHITECTURE / RELEASING 等文档
+├── CHANGELOG.md                   版本变更记录
+└── OhMyGraffle.xcodeproj          Xcode 工程（macOS 14+）
+```
+
+原理与模块设计详见 [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)；需求清单与废弃标注见 [`docs/REQUIREMENTS.md`](docs/REQUIREMENTS.md)；发布流程见 [`docs/RELEASING.md`](docs/RELEASING.md)。
+
+---
+
+## 构建与测试
+
+```bash
+# 运行 Core 单元测试（macOS 本机）
+cd Core && swift test
+
+# 构建 Debug 版 App
+xcodebuild -project OhMyGraffle.xcodeproj -scheme OhMyGraffle \
+  -configuration Debug -destination 'platform=macOS' CODE_SIGNING_ALLOWED=NO build
+
+# 本地复现发布构建（可选，输出到 dist/）
+./scripts/build-release.sh 1.0.0
+```
+
+> 正式 Release 由 GitHub Actions 在 GitHub 托管 macOS runner 上构建并发布，不依赖本地产物。
+
+## 发布
+
+```bash
+git tag -a v1.0.1 -m "OhMyGraffle 1.0.1"
+git push origin v1.0.1
+```
+
+推送 tag 后，`Release` workflow 会自动运行测试、构建 Universal App、生成 DMG / ZIP / `SHA256SUMS.txt` 并创建 GitHub Release。详细步骤见 [`docs/RELEASING.md`](docs/RELEASING.md)。
