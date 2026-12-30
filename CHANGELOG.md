@@ -1,8 +1,10 @@
 # Changelog
 
-## Unreleased
+## 1.0.1 — 2026-12-30
 
-- 应用菜单新增一键「复制 Agent SKILL 安装提示词」；Release App 包内自带 Agent SKILL 与 Universal `omg` CLI，粘贴提示词给本机 Agent 即可自动安装。
+Agent-ready 版本：新增无界面 `omg` CLI、Agent SKILL、单写者只读同步与一键安装提示词。
+
+- 应用菜单新增一键「复制 Agent SKILL 安装提示词」；Release App 包内自带 Agent SKILL（`Contents/Resources/AgentSkill/ohmygraffle/`）与 Universal `omg` CLI（`Contents/Resources/omg/omg`），粘贴提示词给本机 Agent 即可自动安装。
 - 新增无界面 `omg` CLI（`build / info / patch / layout / route / validate / render / search`），并提供 Agent SKILL 包（`skill/ohmygraffle/`）。
 - 新增单写者编辑锁（`.graffle.omg-lock` + `flock`）：CLI 编辑时 App 以只读同步模式跟随文件变化；App 可编辑打开时 CLI 写入被拒绝（`LOCKED_BY_CLIENT`），读命令仍可用。
 - 发布流程新增 Universal `omg` CLI 包与 SKILL 包产物；CI 增加 CLI 构建与文件锁单元测试。

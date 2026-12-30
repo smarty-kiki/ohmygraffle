@@ -13,17 +13,17 @@
 ## 本地复现发布构建
 
 ```bash
-./scripts/build-release.sh 1.0.0
+./scripts/build-release.sh 1.0.1
 ```
 
 产物输出到 `dist/`（已加入 `.gitignore`）。
 
 ## 打新版本步骤
 
-1. 更新 `OhMyGraffle.xcodeproj/project.pbxproj` 中 Debug / Release 的 `MARKETING_VERSION`（例如 `1.0.1`），必要时更新 `CURRENT_PROJECT_VERSION`。
-2. 更新 `CHANGELOG.md`，并新增 `release-notes/v1.0.1.md` 作为 Release 说明。
+1. 更新 `OhMyGraffle.xcodeproj/project.pbxproj` 中 Debug / Release 的 `MARKETING_VERSION`（例如 `1.0.2`），并同步更新 `Core/Sources/omg/CLI.swift` 的 `omgVersion`；必要时更新 `CURRENT_PROJECT_VERSION`。
+2. 更新 `CHANGELOG.md`，并新增 `release-notes/v1.0.2.md` 作为 Release 说明。
 3. 提交并推送到 `main`。
-4. 创建并推送 tag：`git tag v1.0.1 && git push origin v1.0.1`。
+4. 创建并推送 tag：`git tag v1.0.2 && git push origin v1.0.2`。
 5. 等待 **Release** workflow 完成，检查 GitHub Releases 中的 DMG / ZIP / omg CLI / SKILL / SHA256SUMS 附件。
 
 ## 签名说明

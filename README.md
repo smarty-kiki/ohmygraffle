@@ -7,7 +7,7 @@
 
 **OhMyGraffle** 是一款用 **Swift / SwiftUI + AppKit** 原生实现的 macOS 概念图与流程图工具，定位为 **OmniGraffle 的轻量简化版**：保留画流程图真正需要的形状、连接线、分组、自动布局和属性编辑能力，去掉学习成本高、使用频率低的复杂功能，同时**原生读写 `.graffle` 文件，与 OmniGraffle 双向兼容**。
 
-> 最新版本：**1.0.0** · [下载 Release](https://github.com/smarty-kiki/ohmygraffle/releases/latest) · 支持 macOS 14+ · Universal（Apple Silicon + Intel）
+> 最新版本：**1.0.1** · [下载 Release](https://github.com/smarty-kiki/ohmygraffle/releases/latest) · 支持 macOS 14+ · Universal（Apple Silicon + Intel）
 
 ---
 
@@ -149,11 +149,11 @@ omg render diagram.graffle -o preview.png --scale 2 --json
 
 | 文件 | 说明 |
 |---|---|
-| `OhMyGraffle-1.0.0-macOS-universal.dmg` | 推荐：打开后拖入 Applications 安装 |
-| `OhMyGraffle-1.0.0-macOS-universal.zip` | 解压即用的 App 压缩包 |
+| `OhMyGraffle-1.0.1-macOS-universal.dmg` | 推荐：打开后拖入 Applications 安装（App 内已内置 SKILL 与 `omg` CLI） |
+| `OhMyGraffle-1.0.1-macOS-universal.zip` | 解压即用的 App 压缩包 |
+| `OhMyGraffle-1.0.1-macOS-universal-omg.zip` | 独立 Universal `omg` CLI 二进制 |
+| `OhMyGraffle-1.0.1-ohmygraffle-skill.zip` | 独立 Agent SKILL 包 |
 | `SHA256SUMS.txt` | 下载文件校验和 |
-
-> 1.0.0 初始 Release 只包含 App 的 DMG / ZIP；包含 `omg` CLI 与 SKILL 包的新 Release 由后续 tag 自动产出（见 [`docs/RELEASING.md`](docs/RELEASING.md)）。
 
 - **系统要求**：macOS 14.0 或更高版本；Universal 二进制支持 Apple Silicon 与 Intel Mac。
 - **签名说明**：当前 Release 使用 ad-hoc 签名，未经过 Apple Developer ID 公证。首次打开请右键点击 App →「打开」，或执行：
@@ -262,7 +262,7 @@ xcodebuild -project OhMyGraffle.xcodeproj -scheme OhMyGraffle \
   -configuration Debug -destination 'platform=macOS' CODE_SIGNING_ALLOWED=NO build
 
 # 本地复现发布构建（可选，输出到 dist/）
-./scripts/build-release.sh 1.0.0
+./scripts/build-release.sh 1.0.1
 ```
 
 > 正式 Release 由 GitHub Actions 在 GitHub 托管 macOS runner 上构建并发布，不依赖本地产物。
@@ -270,8 +270,8 @@ xcodebuild -project OhMyGraffle.xcodeproj -scheme OhMyGraffle \
 ## 发布
 
 ```bash
-git tag -a v1.0.1 -m "OhMyGraffle 1.0.1"
-git push origin v1.0.1
+git tag -a v1.0.2 -m "OhMyGraffle 1.0.2"
+git push origin v1.0.2
 ```
 
 推送 tag 后，`Release` workflow 会自动运行测试、构建 Universal App 与 `omg` CLI、生成 DMG / ZIP / CLI 包 / SKILL 包 / `SHA256SUMS.txt` 并创建 GitHub Release。详细步骤见 [`docs/RELEASING.md`](docs/RELEASING.md)。
