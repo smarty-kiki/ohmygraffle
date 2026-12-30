@@ -105,7 +105,7 @@ hdiutil create -volname "$APP_NAME $VERSION" -srcfolder "$STAGING" -ov -format U
 echo "==> Packaging omg CLI ($CLI_ARCHS)"
 (cd "$CLI_BIN_DIR" && zip -q -X "$DIST_DIR/$OMG_ZIP_NAME" omg)
 
-# Standalone SKILL package for Agent runtimes (Claude Code / Codex / etc.).
+# Standalone SKILL package for Agent runtimes.
 SKILL_STAGING="$BUILD_DIR/skill-staging"
 rm -rf "$SKILL_STAGING"
 mkdir -p "$SKILL_STAGING"

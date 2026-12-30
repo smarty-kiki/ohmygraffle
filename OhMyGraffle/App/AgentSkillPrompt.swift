@@ -30,7 +30,7 @@ enum AgentSkillPrompt {
         """
         请帮我在这台 Mac 上安装 OhMyGraffle 的 Agent SKILL，并确保 `omg` CLI 可以直接运行。
 
-        优先使用本机 OhMyGraffle App 自带的文件：
+        优先使用本机 OhMyGraffle App 自带的文件（以下路径由当前 App 自动获取；安装版即 /Applications/OhMyGraffle.app 自身）：
         - App 路径：\(appPath)
         - SKILL 源目录：\(bundledSkillPath)
         - omg CLI 二进制：\(bundledCLIPath)
@@ -41,17 +41,13 @@ enum AgentSkillPrompt {
         - 构建 CLI：cd <仓库>/Core && swift build -c release --product omg
 
         请完成以下步骤：
-        1. 安装 SKILL：把完整的 ohmygraffle 目录复制到你的 skills 目录。
-           - Claude Code 用户级目录：~/.claude/skills/ohmygraffle/
-           - 如果你运行在其他 Agent 运行时，请使用该运行时的用户级 skills 目录（或项目内 .claude/skills/ohmygraffle/）。
-           - 必须保留 SKILL.md、references/、scripts/ 的完整目录结构，不要只复制 SKILL.md。
-        2. 安装 `omg` CLI，让它能在 PATH 中运行：
-           - 优先把 App 自带的 omg 复制到 ~/.local/bin/omg 并执行 chmod +x；
-           - 如果 App 内没有 omg，请用上面的源码命令构建，再把 omg 复制到 ~/.local/bin/omg；
-           - 如果 ~/.local/bin 不在 PATH，请告诉我需要添加的 PATH 配置，不要擅自修改我的 shell 配置文件。
+        1. 安装 SKILL：请按你所在 Agent 运行时的规范，把完整的 ohmygraffle 目录安装到你的 skills 目录（用户级优先）。必须保留 SKILL.md、references/、scripts/ 的完整结构，不要只复制 SKILL.md。
+        2. 安装 `omg` CLI，让它能在 PATH 中直接运行：
+           - 优先使用 App 自带的 omg 二进制；如果 App 内没有，再用上面的源码命令构建；
+           - 请按你所在环境合适的位置安装并确保在 PATH 中可用；如果为了 PATH 需要修改我的 shell 配置文件，请先告诉我。
         3. 验证安装：
            - 运行 `omg --version`（应用版本：\(appVersion)）；
-           - 确认 skills 目录中存在 SKILL.md、references/、scripts/。
+           - 确认 SKILL 的完整目录结构已安装到位。
         4. 完成后告诉我 SKILL 与 omg 的实际安装路径和验证结果。不要修改无关文件，不要删除现有内容。
         """
     }

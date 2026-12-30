@@ -116,10 +116,10 @@ omg render diagram.graffle -o preview.png --scale 2 --json
 
 ### 一键复制安装提示词（推荐）
 
-打开 OhMyGraffle，点击应用菜单 **「OhMyGraffle › 复制 Agent SKILL 安装提示词」**，把剪贴板内容粘贴给本机 Agent（Claude Code 等），Agent 即可自动完成安装：
+打开 OhMyGraffle，点击应用菜单 **「OhMyGraffle › 复制 Agent SKILL 安装提示词」**，把剪贴板内容粘贴给本机 Agent，Agent 即可按自己运行时的规范自动完成安装：
 
 - 新版本 App 包内自带完整 SKILL（`Contents/Resources/AgentSkill/ohmygraffle/`）与 Universal `omg` 二进制（`Contents/Resources/omg/omg`），无需联网或本地编译；
-- 提示词会告知 Agent 将 SKILL 复制到其 skills 目录（如 `~/.claude/skills/ohmygraffle/`），将 `omg` 安装到 `~/.local/bin/omg` 并验证 `omg --version`；如果 App 内资源不存在则回退到 GitHub 仓库获取/构建。
+- 提示词里的 App 内资源路径由当前运行中的 App 通过 `Bundle.main` 动态获取，安装版即是 `/Applications/OhMyGraffle.app/...` 自身路径；Agent 会自行安装 SKILL、配置 `omg` 到 PATH 并验证；如果 App 内资源不存在则回退到 GitHub 仓库获取/构建。
 
 ### SKILL 包
 
