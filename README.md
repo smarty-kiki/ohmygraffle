@@ -114,6 +114,13 @@ omg render diagram.graffle -o preview.png --scale 2 --json
 - 写文件使用同一套 `OmnidraftFile.encode` + 原子替换，生成的文件同时兼容 OmniGraffle 并保留无损快照。
 - 所有命令均支持 `--json`，错误返回结构化错误码（`LOCKED_BY_CLIENT`、`INVALID_SPEC` 等）。
 
+### 一键复制安装提示词（推荐）
+
+打开 OhMyGraffle，点击应用菜单 **「OhMyGraffle › 复制 Agent SKILL 安装提示词」**，把剪贴板内容粘贴给本机 Agent（Claude Code 等），Agent 即可自动完成安装：
+
+- 新版本 App 包内自带完整 SKILL（`Contents/Resources/AgentSkill/ohmygraffle/`）与 Universal `omg` 二进制（`Contents/Resources/omg/omg`），无需联网或本地编译；
+- 提示词会告知 Agent 将 SKILL 复制到其 skills 目录（如 `~/.claude/skills/ohmygraffle/`），将 `omg` 安装到 `~/.local/bin/omg` 并验证 `omg --version`；如果 App 内资源不存在则回退到 GitHub 仓库获取/构建。
+
 ### SKILL 包
 
 [`skill/ohmygraffle/`](skill/ohmygraffle/) 提供可直接安装给 Agent 的 `SKILL.md` 与参考资料：
@@ -132,6 +139,7 @@ omg render diagram.graffle -o preview.png --scale 2 --json
 - **CLI 正在编辑 → App 打开同一文件**：App 进入「只读同步」模式，禁用全部编辑操作，监听文件变化并自动刷新画面；即使 CLI 命令之间短暂释放锁，App 也保持粘性只读，不抢占编辑权。CLI 结束后横幅提示，可手动点击「切换为编辑」。
 - **App 正在编辑 → CLI 写命令**：CLI 立即失败并返回 `LOCKED_BY_CLIENT`，提示「文件正被 OhMyGraffle 客户端打开，CLI 只能读取」；CLI 的读取、校验、搜索和渲染命令仍然可用。
 - 打开文件编辑时 App 与 CLI 都通过 `DocumentLockController` / `FileEditLock` 协调状态，避免自动保存与外部写入互相覆盖。
+- App 菜单提供一键「复制 Agent SKILL 安装提示词」；新 Release 的 App 包内同时内嵌 SKILL 与 `omg` CLI，Agent 直接复制本机资源即可完成安装。
 
 ---
 

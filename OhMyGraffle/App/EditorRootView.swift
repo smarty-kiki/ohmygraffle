@@ -85,7 +85,10 @@ struct DocumentScreen: View {
             showShortcuts: { activeSheet = .shortcuts },
             model: model,
             shortcutRevision: model.shortcuts.revision,
-            documentRevision: model.documentRevision
+            documentRevision: model.documentRevision,
+            agentSkillPromptCopied: {
+                model.statusMessage = "已复制 Agent SKILL 安装提示词，粘贴给本机 Agent 即可"
+            }
         ))
     }
 
@@ -564,6 +567,7 @@ struct DocumentActions {
     var model: EditorModel?
     var shortcutRevision: Int = 0
     var documentRevision: Int = 0
+    var agentSkillPromptCopied: (() -> Void)? = nil
 }
 
 struct DocumentActionsKey: FocusedValueKey {
@@ -590,6 +594,13 @@ struct OhMyGraffleCommands: Commands {
             }
             .keyboardShortcut(",", modifiers: .command)
             .disabled(actions == nil)
+        }
+
+        CommandGroup(after: .appSettings) {
+            Button("复制 Agent SKILL 安装提示词") {
+                AgentSkillPrompt.copyToPasteboard()
+                actions?.agentSkillPromptCopied?()
+            }
         }
 
         CommandGroup(replacing: .undoRedo) {

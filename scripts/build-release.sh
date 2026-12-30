@@ -1,9 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Build a universal, ad-hoc signed Release of OhMyGraffle and package release artifacts.
-# Usage: scripts/build-release.sh [version]
-# Artifacts are written to dist/.
+# Build a universal, ad-hoc signed Release of OhMyGraffle (with bundled Agent SKILL + omg CLI)
+# and package release artifacts. Usage: scripts/build-release.sh [version]
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
@@ -26,6 +25,8 @@ APP_NAME="OhMyGraffle"
 APP="$DERIVED_DATA/Build/Products/Release/$APP_NAME.app"
 DMG_NAME="${APP_NAME}-${VERSION}-macOS-universal.dmg"
 ZIP_NAME="${APP_NAME}-${VERSION}-macOS-universal.zip"
+OMG_ZIP_NAME="${APP_NAME}-${VERSION}-macOS-universal-omg.zip"
+SKILL_ZIP_NAME="${APP_NAME}-${VERSION}-ohmygraffle-skill.zip"
 
 rm -rf "$BUILD_DIR" "$DIST_DIR"
 mkdir -p "$BUILD_DIR" "$DIST_DIR"
@@ -59,8 +60,33 @@ ARCHS="$(lipo -archs "$APP/Contents/MacOS/$APP_NAME" | tr ' ' '\n' | sort | tr '
 echo "==> Built $APP_NAME $ACTUAL_VERSION ($ACTUAL_BUILD), architectures: $ARCHS"
 [[ "$ACTUAL_VERSION" == "$VERSION" ]] || { echo "error: version mismatch ($ACTUAL_VERSION != $VERSION)" >&2; exit 1; }
 [[ "$ARCHS" == *"arm64"* && "$ARCHS" == *"x86_64"* ]] || { echo "error: expected universal binary, got: $ARCHS" >&2; exit 1; }
+
+# Universal headless CLI (`omg`) built from OhMyGraffleCore.
+echo "==> Building omg CLI (Release, arm64 + x86_64)"
+SWIFT_SCRATCH="$BUILD_DIR/swiftpm"
+(cd "$ROOT/Core" && swift build -c release --product omg --arch arm64 --arch x86_64 --scratch-path "$SWIFT_SCRATCH")
+CLI_BIN_DIR="$(cd "$ROOT/Core" && swift build -c release --product omg --arch arm64 --arch x86_64 --scratch-path "$SWIFT_SCRATCH" --show-bin-path)"
+CLI_BIN="$CLI_BIN_DIR/omg"
+[[ -x "$CLI_BIN" ]] || { echo "error: omg CLI not found at $CLI_BIN" >&2; exit 1; }
+CLI_ARCHS="$(lipo -archs "$CLI_BIN" | tr ' ' '\n' | sort | tr '\n' ' ' | sed 's/ $//')"
+[[ "$CLI_ARCHS" == *"arm64"* && "$CLI_ARCHS" == *"x86_64"* ]] || { echo "error: expected universal omg, got: $CLI_ARCHS" >&2; exit 1; }
+codesign --force --sign - --timestamp=none "$CLI_BIN"
+codesign --verify --strict "$CLI_BIN"
+
+# Bundle SKILL + omg CLI inside the app so the one-click install prompt is self-contained.
+echo "==> Bundling Agent SKILL and omg CLI into app resources"
+SKILL_APP_DIR="$APP/Contents/Resources/AgentSkill/ohmygraffle"
+OMG_APP_DIR="$APP/Contents/Resources/omg"
+rm -rf "$SKILL_APP_DIR" "$OMG_APP_DIR"
+mkdir -p "$SKILL_APP_DIR" "$OMG_APP_DIR"
+ditto --norsrc --noextattr "$ROOT/skill/ohmygraffle" "$SKILL_APP_DIR"
+cp "$CLI_BIN" "$OMG_APP_DIR/omg"
+chmod +x "$OMG_APP_DIR/omg"
+
+# Resources changed after Xcode's ad-hoc signing, so re-sign and verify the app bundle.
+codesign --force --preserve-metadata=entitlements --sign - --timestamp=none "$APP" 2>/dev/null || codesign --force --sign - --timestamp=none "$APP"
 codesign --verify --deep --strict "$APP"
-echo "==> Code signature verified (ad-hoc)"
+echo "==> App + CLI signatures verified (ad-hoc)"
 
 # Zip archive (preserves bundle structure and symlinks).
 echo "==> Creating zip"
@@ -71,31 +97,19 @@ echo "==> Creating dmg"
 STAGING="$BUILD_DIR/dmg-staging"
 rm -rf "$STAGING"
 mkdir -p "$STAGING"
-ditto "$APP" "$STAGING/$APP_NAME.app"
+ditto --norsrc --noextattr "$APP" "$STAGING/$APP_NAME.app"
 ln -s /Applications "$STAGING/Applications"
 hdiutil create -volname "$APP_NAME $VERSION" -srcfolder "$STAGING" -ov -format UDZO "$DIST_DIR/$DMG_NAME" >/dev/null
 
-# Checksums.
-# Universal headless CLI (`omg`) built from OhMyGraffleCore.
-echo "==> Building omg CLI (Release, arm64 + x86_64)"
-SWIFT_SCRATCH="$BUILD_DIR/swiftpm"
-CLI_BIN_DIR="$(cd "$ROOT/Core" && swift build -c release --product omg --arch arm64 --arch x86_64 --scratch-path "$SWIFT_SCRATCH" --show-bin-path)"
-CLI_BIN="$CLI_BIN_DIR/omg"
-[[ -x "$CLI_BIN" ]] || { echo "error: omg CLI not found at $CLI_BIN" >&2; exit 1; }
-CLI_ARCHS="$(lipo -archs "$CLI_BIN" | tr ' ' '\n' | sort | tr '\n' ' ' | sed 's/ $//')"
-[[ "$CLI_ARCHS" == *"arm64"* && "$CLI_ARCHS" == *"x86_64"* ]] || { echo "error: expected universal omg, got: $CLI_ARCHS" >&2; exit 1; }
-codesign --force --sign - --timestamp=none "$CLI_BIN"
-codesign --verify --strict "$CLI_BIN"
-OMG_ZIP_NAME="${APP_NAME}-${VERSION}-macOS-universal-omg.zip"
+# Standalone CLI package for agents.
 echo "==> Packaging omg CLI ($CLI_ARCHS)"
 (cd "$CLI_BIN_DIR" && zip -q -X "$DIST_DIR/$OMG_ZIP_NAME" omg)
 
-# Skill package for Agent runtimes (Claude Code / Codex / etc.).
-SKILL_ZIP_NAME="${APP_NAME}-${VERSION}-ohmygraffle-skill.zip"
+# Standalone SKILL package for Agent runtimes (Claude Code / Codex / etc.).
 SKILL_STAGING="$BUILD_DIR/skill-staging"
 rm -rf "$SKILL_STAGING"
 mkdir -p "$SKILL_STAGING"
-ditto "$ROOT/skill/ohmygraffle" "$SKILL_STAGING/ohmygraffle"
+ditto --norsrc --noextattr "$ROOT/skill/ohmygraffle" "$SKILL_STAGING/ohmygraffle"
 ditto --norsrc --noextattr -c -k --keepParent "$SKILL_STAGING/ohmygraffle" "$DIST_DIR/$SKILL_ZIP_NAME"
 
 # Checksums.
