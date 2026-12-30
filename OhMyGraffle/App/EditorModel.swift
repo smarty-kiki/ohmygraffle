@@ -80,6 +80,14 @@ enum TextEditTarget: Equatable {
     case connectorLabel(UUID, ConnectorLabelPosition)
 }
 
+/// Editing ownership state for a document window.
+/// `.readOnlySyncing` means a CLI (or another window) owns the file; the document only reloads
+/// external changes and rejects every local mutation.
+enum DocumentEditMode: Equatable {
+    case editable
+    case readOnlySyncing
+}
+
 extension ConnectorLabelPosition {
     /// 属性面板里使用的完整位置名称。
     var title: String {
@@ -137,9 +145,17 @@ final class EditorModel {
             if searchHasRun {
                 searchHits = DocumentSearch.search(searchQuery, in: document, resolved: resolvedConnectors)
             }
-            onDocumentChange?(document)
+            if !isApplyingExternalDocument {
+                onDocumentChange?(document)
+            }
         }
     }
+
+    /// Current editing ownership mode (managed by DocumentLockController).
+    var editMode: DocumentEditMode = .editable
+    var isReadOnly: Bool { editMode == .readOnlySyncing }
+    var isEditable: Bool { editMode == .editable }
+    @ObservationIgnored private var isApplyingExternalDocument = false
 
     /// 文档修订号：每次 document 变化自增，用于派生数据缓存失效。
     private(set) var documentRevision: Int = 0
@@ -283,6 +299,7 @@ final class EditorModel {
     /// 唯一写入口：修改文档 → 记录撤销（可按 mergeKey 合并）→ 写回绑定（触发自动保存）。
     @discardableResult
     func perform(_ kind: String, mergeKey: String? = nil, _ mutate: (inout OmniDocument) -> Void) -> Bool {
+        guard ensureEditable() else { return false }
         var next = document
         mutate(&next)
         guard next != document else { return false }
@@ -292,21 +309,68 @@ final class EditorModel {
         return true
     }
 
+    @discardableResult
+    private func ensureEditable() -> Bool {
+        if isEditable { return true }
+        statusMessage = "只读同步中，无法编辑"
+        return false
+    }
+
     func undo() {
-        guard let state = history.undoGroup() else { return }
+        guard ensureEditable(), let state = history.undoGroup() else { return }
         document = state
         pruneSelection()
     }
 
     func undoStep() {
-        guard let state = history.undoStep() else { return }
+        guard ensureEditable(), let state = history.undoStep() else { return }
         document = state
         pruneSelection()
     }
 
     func redo() {
-        guard let state = history.redo() else { return }
+        guard ensureEditable(), let state = history.redo() else { return }
         document = state
+        pruneSelection()
+    }
+
+    // MARK: External sync (read-only viewers)
+
+    /// Enter read-only synced mode; local mutation entry points are rejected until editable again.
+    func enterReadOnlyMode() {
+        guard !isReadOnly else { return }
+        editMode = .readOnlySyncing
+        textEditTarget = nil
+        textEditBuffer = ""
+        textEditSelectAllOnFocus = false
+        selectedWaypoint = nil
+        eyedropperActive = false
+        snapGuides = []
+        tool = .select
+    }
+
+    /// Return to editable mode. External reloads invalidate undo history, so callers normally reset it.
+    func enterEditableMode(resetHistory: Bool) {
+        editMode = .editable
+        if resetHistory {
+            history = UndoHistory(initial: document)
+        }
+    }
+
+    /// Reload a document written by the external editor without touching the FileDocument binding
+    /// (and without firing onDocumentChange / autosave).
+    func applyExternalDocument(_ newDocument: OmniDocument) {
+        guard isReadOnly else { return }
+        textEditTarget = nil
+        textEditBuffer = ""
+        textEditSelectAllOnFocus = false
+        selectedWaypoint = nil
+        eyedropperActive = false
+        snapGuides = []
+        isApplyingExternalDocument = true
+        document = newDocument
+        isApplyingExternalDocument = false
+        history = UndoHistory(initial: newDocument)
         pruneSelection()
     }
 
@@ -451,6 +515,7 @@ final class EditorModel {
     }
 
     func deleteSelection() {
+        guard ensureEditable() else { return }
         if let wp = selectedWaypoint {
             removeWaypoint(from: wp.connectorID, at: wp.index - 1)
             selectedWaypoint = nil
@@ -464,7 +529,7 @@ final class EditorModel {
 
     @discardableResult
     func duplicateSelection() -> Set<UUID> {
-        guard !selection.isEmpty else { return [] }
+        guard ensureEditable(), !selection.isEmpty else { return [] }
         let ids = selection
         var newIDs: Set<UUID> = []
         perform("duplicate") { doc in newIDs = DocumentEditing.duplicate(ids: ids, in: &doc) }
@@ -483,6 +548,7 @@ final class EditorModel {
     /// - 新形状与所有选中的形状用连接线相连，成为新的选中项（连续按住 D 继续点击可链式创建）。
     @discardableResult
     func duplicateClickCreate(at point: CGPoint) -> UUID? {
+        guard ensureEditable() else { return nil }
         let expanded: Set<UUID> = Set(selection.flatMap { id -> [UUID] in
             if document.shape(withID: id) != nil { return [id] }
             if document.group(withID: id) != nil { return descendantShapeIDs(of: id) }
@@ -588,6 +654,7 @@ final class EditorModel {
     }
 
     func cutSelection() {
+        guard ensureEditable() else { return }
         copySelection()
         deleteSelection()
     }
@@ -599,6 +666,7 @@ final class EditorModel {
     /// `point` 为画布坐标（通常为最后一次鼠标点击位置）；为 nil 时取当前视口中心。
     @discardableResult
     func pasteFromPasteboard(at point: CGPoint? = nil) -> Bool {
+        guard ensureEditable() else { return false }
         let pasteboard = NSPasteboard.general
         let internalType = NSPasteboard.PasteboardType(Self.clipboardType)
 
@@ -703,6 +771,7 @@ final class EditorModel {
 
     @discardableResult
     func addShape(kind: ShapeKind, frame: CGRect) -> UUID? {
+        guard ensureEditable() else { return nil }
         var newID: UUID?
         perform("addShape") { doc in
             let shape = DocumentEditing.addShape(kind: kind, frame: frame, in: &doc)
@@ -722,6 +791,7 @@ final class EditorModel {
 
     @discardableResult
     func addImage(data: Data, frame: CGRect) -> UUID? {
+        guard ensureEditable() else { return nil }
         var newID: UUID?
         perform("addImage") { doc in
             let shape = DocumentEditing.addImage(data: data, frame: frame, in: &doc)
@@ -737,6 +807,7 @@ final class EditorModel {
 
     @discardableResult
     func addConnector(from sourceID: UUID, sourceSide: PortSide, to targetID: UUID, targetSide: PortSide) -> UUID? {
+        guard ensureEditable() else { return nil }
         var newID: UUID?
         perform("addConnector") { doc in
             let connector = DocumentEditing.addConnector(
@@ -986,7 +1057,7 @@ final class EditorModel {
     // MARK: Text editing (D8 / E7)
 
     func beginTextEditing(shapeID: UUID, initialText: String? = nil) {
-        guard let shape = document.shape(withID: shapeID) else { return }
+        guard ensureEditable(), let shape = document.shape(withID: shapeID) else { return }
         selection = [shapeID]
         selectedWaypoint = nil
         textEditSelectAllOnFocus = false
@@ -996,6 +1067,7 @@ final class EditorModel {
 
     /// 快捷键「编辑文字」：编辑当前单选形状的文字；单选连接线时编辑其标签（无标签时新建正中标签）。
     func beginTextEditingForSelection() {
+        guard ensureEditable() else { return }
         if let shape = selectedShapes.first, selection.count == 1 {
             if case .image = shape.kind { return }
             beginTextEditing(shapeID: shape.id)
@@ -1027,7 +1099,7 @@ final class EditorModel {
     }
 
     func beginLabelEditing(connectorID: UUID, position: ConnectorLabelPosition, initialText: String? = nil) {
-        guard let connector = document.connector(withID: connectorID) else { return }
+        guard ensureEditable(), let connector = document.connector(withID: connectorID) else { return }
         selection = [connectorID]
         selectedWaypoint = nil
         let existingText = connector.label(at: position)?.text
@@ -1038,7 +1110,7 @@ final class EditorModel {
     }
 
     func commitTextEditing() {
-        guard let target = textEditTarget else { return }
+        guard ensureEditable(), let target = textEditTarget else { return }
         let text = textEditBuffer
         textEditTarget = nil
         textEditSelectAllOnFocus = false
@@ -1097,6 +1169,7 @@ final class EditorModel {
     // MARK: Shape style edits (J1–J3, G9)
 
     private func updateSelectedShapes(kind: String = "style", mergeKey: String? = nil, _ transform: (inout ShapeObject) -> Void) {
+        guard ensureEditable() else { return }
         let ids = scopedEditableShapeIDs
         guard !ids.isEmpty else { return }
         perform(kind, mergeKey: mergeKey) { doc in
@@ -1105,6 +1178,7 @@ final class EditorModel {
     }
 
     func setFill(_ fill: FillStyle, mergeKey: String? = nil) {
+        guard ensureEditable() else { return }
         if let color = fill.color { addRecentColor(color) }
         updateSelectedShapes(mergeKey: mergeKey) { $0.fill = fill }
     }
@@ -1122,6 +1196,7 @@ final class EditorModel {
     }
 
     func setStrokeColor(_ color: RGBAColor, mergeKey: String? = nil) {
+        guard ensureEditable() else { return }
         addRecentColor(color)
         updateSelectedShapes(mergeKey: mergeKey) { shape in
             var stroke = shape.stroke ?? StrokeStyle()
@@ -1173,6 +1248,7 @@ final class EditorModel {
     }
 
     private func updateSelectedTextStyle(kind: String = "textStyle", mergeKey: String? = nil, _ transform: (inout TextStyle) -> Void) {
+        guard ensureEditable() else { return }
         let ids = scopedEditableShapeIDs
         guard !ids.isEmpty else { return }
         perform(kind, mergeKey: mergeKey) { doc in
@@ -1203,6 +1279,7 @@ final class EditorModel {
     func setUnderline(_ on: Bool) { updateSelectedTextStyle { $0.isUnderlined = on } }
 
     func setTextColor(_ color: RGBAColor, mergeKey: String? = nil) {
+        guard ensureEditable() else { return }
         addRecentColor(color)
         updateSelectedTextStyle(mergeKey: mergeKey) { $0.color = color }
     }
@@ -1234,6 +1311,7 @@ final class EditorModel {
     // MARK: Connector edits (J4, E2–E5, E7, E10)
 
     private func updateSelectedConnectors(kind: String = "connectorStyle", mergeKey: String? = nil, _ transform: (inout ConnectorObject) -> Void) {
+        guard ensureEditable() else { return }
         let ids = scopedSelectedConnectorIDs
         guard !ids.isEmpty else { return }
         perform(kind, mergeKey: mergeKey) { doc in
@@ -1259,6 +1337,7 @@ final class EditorModel {
     }
 
     func setConnectorColor(_ color: RGBAColor, mergeKey: String? = nil) {
+        guard ensureEditable() else { return }
         addRecentColor(color)
         updateSelectedConnectors(mergeKey: mergeKey) { $0.style.stroke.color = color }
     }
@@ -1285,6 +1364,7 @@ final class EditorModel {
 
     /// 批量修改所选连接线的起点/终点边；手工折线保留原有折点，并为端点与新折点之间补上正交拐角。
     private func updateSelectedConnectorSide(_ change: (inout ConnectorObject) -> Void) {
+        guard ensureEditable() else { return }
         let ids = scopedSelectedConnectorIDs
         guard !ids.isEmpty else { return }
         perform("side") { doc in
@@ -1389,7 +1469,7 @@ final class EditorModel {
     }
 
     func removeWaypoint(from connectorID: UUID, at index: Int) {
-        guard let connector = document.connector(withID: connectorID),
+        guard ensureEditable(), let connector = document.connector(withID: connectorID),
               case .orthogonalManual(let waypoints) = connector.routing,
               index >= 0, index < waypoints.count else { return }
         let resolved = resolvedConnectors[connectorID]
@@ -1427,6 +1507,7 @@ final class EditorModel {
     // MARK: D19 style presets / eyedropper
 
     func applyShapePreset(_ preset: ShapeStylePreset) {
+        guard ensureEditable() else { return }
         updateSelectedShapes(kind: "preset") { shape in
             shape.fill = preset.fill
             shape.stroke = preset.stroke
@@ -1436,6 +1517,7 @@ final class EditorModel {
     }
 
     func beginEyedropper() {
+        guard ensureEditable() else { return }
         eyedropperActive = true
         statusMessage = "吸管：点选一个形状取样式"
     }
@@ -1443,7 +1525,7 @@ final class EditorModel {
     /// 吸管模式下点击/选中形状时由画布调用。
     @discardableResult
     func eyedropperPick(shapeID: UUID) -> Bool {
-        guard eyedropperActive else { return false }
+        guard ensureEditable(), eyedropperActive else { return false }
         eyedropperActive = false
         guard let source = document.shape(withID: shapeID) else { return true }
         let snap = StyleSnapshot(

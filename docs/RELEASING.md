@@ -6,7 +6,7 @@
 - **Release**（`.github/workflows/release.yml`）：推送符合 `vX.Y.Z` 格式的 tag 时自动触发（也可在 Actions 页面手动指定已有 tag 运行）：
   1. 检出 tag 对应代码；
   2. 运行 `scripts/build-release.sh`：执行 Core 测试、构建 arm64 + x86_64 的 Release App（ad-hoc 签名）、校验签名与版本；
-  3. 生成 `dist/OhMyGraffle-X.Y.Z-macOS-universal.dmg`、`dist/OhMyGraffle-X.Y.Z-macOS-universal.zip` 与 `SHA256SUMS.txt`；
+  3. 生成 `dist/OhMyGraffle-X.Y.Z-macOS-universal.dmg`、`dist/OhMyGraffle-X.Y.Z-macOS-universal.zip`、`dist/OhMyGraffle-X.Y.Z-macOS-universal-omg.zip`、`dist/OhMyGraffle-X.Y.Z-ohmygraffle-skill.zip` 与 `SHA256SUMS.txt`；
   4. 上传 workflow artifacts，并创建（或补传附件到）GitHub Release；存在 `release-notes/vX.Y.Z.md` 时使用该说明文件，否则使用 GitHub 自动生成的 release notes。
   5. 所有 tag 通过同仓库 `GITHUB_TOKEN` 发布（workflow 声明 `permissions: contents: write`）。
 
@@ -24,7 +24,7 @@
 2. 更新 `CHANGELOG.md`，并新增 `release-notes/v1.0.1.md` 作为 Release 说明。
 3. 提交并推送到 `main`。
 4. 创建并推送 tag：`git tag v1.0.1 && git push origin v1.0.1`。
-5. 等待 **Release** workflow 完成，检查 GitHub Releases 中的 DMG / ZIP / SHA256SUMS 附件。
+5. 等待 **Release** workflow 完成，检查 GitHub Releases 中的 DMG / ZIP / omg CLI / SKILL / SHA256SUMS 附件。
 
 ## 签名说明
 

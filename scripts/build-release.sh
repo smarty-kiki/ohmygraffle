@@ -64,7 +64,7 @@ echo "==> Code signature verified (ad-hoc)"
 
 # Zip archive (preserves bundle structure and symlinks).
 echo "==> Creating zip"
-ditto -c -k --keepParent "$APP" "$DIST_DIR/$ZIP_NAME"
+ditto --norsrc --noextattr -c -k --keepParent "$APP" "$DIST_DIR/$ZIP_NAME"
 
 # Disk image with Applications symlink for drag-to-install.
 echo "==> Creating dmg"
@@ -76,10 +76,33 @@ ln -s /Applications "$STAGING/Applications"
 hdiutil create -volname "$APP_NAME $VERSION" -srcfolder "$STAGING" -ov -format UDZO "$DIST_DIR/$DMG_NAME" >/dev/null
 
 # Checksums.
+# Universal headless CLI (`omg`) built from OhMyGraffleCore.
+echo "==> Building omg CLI (Release, arm64 + x86_64)"
+SWIFT_SCRATCH="$BUILD_DIR/swiftpm"
+CLI_BIN_DIR="$(cd "$ROOT/Core" && swift build -c release --product omg --arch arm64 --arch x86_64 --scratch-path "$SWIFT_SCRATCH" --show-bin-path)"
+CLI_BIN="$CLI_BIN_DIR/omg"
+[[ -x "$CLI_BIN" ]] || { echo "error: omg CLI not found at $CLI_BIN" >&2; exit 1; }
+CLI_ARCHS="$(lipo -archs "$CLI_BIN" | tr ' ' '\n' | sort | tr '\n' ' ' | sed 's/ $//')"
+[[ "$CLI_ARCHS" == *"arm64"* && "$CLI_ARCHS" == *"x86_64"* ]] || { echo "error: expected universal omg, got: $CLI_ARCHS" >&2; exit 1; }
+codesign --force --sign - --timestamp=none "$CLI_BIN"
+codesign --verify --strict "$CLI_BIN"
+OMG_ZIP_NAME="${APP_NAME}-${VERSION}-macOS-universal-omg.zip"
+echo "==> Packaging omg CLI ($CLI_ARCHS)"
+(cd "$CLI_BIN_DIR" && zip -q -X "$DIST_DIR/$OMG_ZIP_NAME" omg)
+
+# Skill package for Agent runtimes (Claude Code / Codex / etc.).
+SKILL_ZIP_NAME="${APP_NAME}-${VERSION}-ohmygraffle-skill.zip"
+SKILL_STAGING="$BUILD_DIR/skill-staging"
+rm -rf "$SKILL_STAGING"
+mkdir -p "$SKILL_STAGING"
+ditto "$ROOT/skill/ohmygraffle" "$SKILL_STAGING/ohmygraffle"
+ditto --norsrc --noextattr -c -k --keepParent "$SKILL_STAGING/ohmygraffle" "$DIST_DIR/$SKILL_ZIP_NAME"
+
+# Checksums.
 echo "==> Writing SHA256SUMS.txt"
 (
   cd "$DIST_DIR"
-  shasum -a 256 "$DMG_NAME" "$ZIP_NAME" > SHA256SUMS.txt
+  shasum -a 256 "$DMG_NAME" "$ZIP_NAME" "$OMG_ZIP_NAME" "$SKILL_ZIP_NAME" > SHA256SUMS.txt
 )
 
 echo "==> Release artifacts in $DIST_DIR"

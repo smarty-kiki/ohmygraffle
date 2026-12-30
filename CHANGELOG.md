@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- 新增无界面 `omg` CLI（`build / info / patch / layout / route / validate / render / search`），并提供 Agent SKILL 包（`skill/ohmygraffle/`）。
+- 新增单写者编辑锁（`.graffle.omg-lock` + `flock`）：CLI 编辑时 App 以只读同步模式跟随文件变化；App 可编辑打开时 CLI 写入被拒绝（`LOCKED_BY_CLIENT`），读命令仍可用。
+- 发布流程新增 Universal `omg` CLI 包与 SKILL 包产物；CI 增加 CLI 构建与文件锁单元测试。
+
 ## 1.0.0 — 2026-12-30
 
 首个正式版本。

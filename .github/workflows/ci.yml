@@ -22,6 +22,7 @@ jobs:
         run: |
           cd Core
           swift test
+          swift build --product omg
 
   app-build:
     name: App Debug build (xcodebuild)

@@ -148,6 +148,7 @@ struct InspectorPanel: View {
                 .padding(14)
             }
         }
+        .disabled(model.isReadOnly)
         .onChange(of: model.selection) { _, _ in
             resetTypeSelection()
             resetZOrderDrag()

@@ -65,6 +65,11 @@
   快捷键由 `ShortcutSettings` 管理并在 `performKeyEquivalent` / `keyDown` 中匹配（I4 可自定义，保存到 UserDefaults）；
   系统 Edit 菜单（撤销/重做、剪切/复制/粘贴/删除/全选）同样按快捷键设置动态更新。
 
+### 单写者与只读同步
+- `FileEditLock`：对 `.<文件名>.omg-lock` 执行 `flock(LOCK_EX|LOCK_NB)`，元数据记录 holder（app / cli、pid、command 等）；进程退出/崩溃由内核自动释放；`.graffle` 写入使用 `AtomicFileWriter`（同目录临时文件 + fsync + rename）。
+- App 的 `DocumentLockController`：打开文件时尝试获取编辑锁；若被 CLI（或其他窗口）持有则进入只读同步模式（`DocumentEditMode.readOnlySyncing`），通过 `FileChangeWatcher` 监听文件指纹变化并 `applyExternalDocument` 刷新画布，同时禁用所有本地写路径；CLI 结束后可手动点击「切换为编辑」。
+- CLI：写命令（build / patch / layout / route）持锁覆盖整个读-改-写事务；读命令（info / validate / render / search）不申请锁。锁被 App 持有时返回 `LOCKED_BY_CLIENT`（exit 3），CLI 只读命令仍可用。
+
 ### 文件与导出
 - `.graffle`：`OmnidraftFile.encode/decode`，OmniGraffle 兼容 ZIP 包：`data.plist`（二进制 plist）、`preview.jpeg`、可选 `image<N>.png`，另附 `ohmygraffle.json` 无损快照条目（OmniGraffle 忽略该条目）。解码顺序：快照 → OmniGraffle `data.plist` 尽力导入（不支持的类/属性忽略，取第一个 sheet 的图形）→ 旧版 JSON 容器兼容读取。
 - 类型声明：`Config/Info.plist` 导出本应用自己的 `.graffle` UTI（`com.ohmygraffle.graffle`，后缀 `graffle`），同时保留对 OmniGraffle UTI `com.omnigroup.omnigraffle.graffle` 的读取兼容，不依赖本机是否安装 OmniGraffle。

@@ -6,12 +6,14 @@ import OhMyGraffleCore
 
 struct EditorRootView: View {
     @Binding var document: OmnidraftDocument
+    @Environment(\.documentConfiguration) private var documentConfiguration
     @State private var model: EditorModel?
+    @State private var lockController: DocumentLockController?
 
     var body: some View {
         Group {
-            if let model {
-                DocumentScreen(model: model)
+            if let model, let lockController {
+                DocumentScreen(model: model, lockController: lockController)
             } else {
                 Color(nsColor: .windowBackgroundColor).ignoresSafeArea()
             }
@@ -20,12 +22,29 @@ struct EditorRootView: View {
             if model == nil {
                 let editorModel = EditorModel(document: document.document)
                 editorModel.onDocumentChange = { newValue in
+                    guard editorModel.isEditable else { return }
                     if document.document != newValue {
                         document = OmnidraftDocument(document: newValue)
                     }
                 }
+                let controller = DocumentLockController(model: editorModel)
+                let binding = $document
+                controller.onBecomeEditable = {
+                    let current = OmnidraftDocument(document: editorModel.document)
+                    if binding.wrappedValue.document != current.document {
+                        binding.wrappedValue = current
+                    }
+                }
                 model = editorModel
+                lockController = controller
+                controller.activate(fileURL: documentConfiguration?.fileURL)
             }
+        }
+        .onChange(of: documentConfiguration?.fileURL) { _, newURL in
+            lockController?.updateFileURL(newURL)
+        }
+        .onDisappear {
+            lockController?.shutdown()
         }
     }
 }
@@ -34,6 +53,7 @@ struct EditorRootView: View {
 
 struct DocumentScreen: View {
     @Bindable var model: EditorModel
+    var lockController: DocumentLockController?
 
     @State private var showInspector: Bool = true
     @State private var activeSheet: ActiveSheet?
@@ -77,7 +97,13 @@ struct DocumentScreen: View {
                 editingActive: model.textEditTarget != nil
             )
 
-            if model.eyedropperActive {
+            if model.isReadOnly {
+                VStack {
+                    readOnlyBanner
+                    Spacer()
+                }
+                .padding(.top, 8)
+            } else if model.eyedropperActive {
                 VStack {
                     eyedropperBanner
                     Spacer()
@@ -164,14 +190,14 @@ struct DocumentScreen: View {
                         Label("撤销", systemImage: "arrow.uturn.backward")
                     }
                     .modifier(OptionalKeyboardShortcut(shortcut: model.shortcuts.key(for: .undo)?.keyboardShortcut))
-                    .disabled(!model.canUndo)
+                    .disabled(!model.canUndo || model.isReadOnly)
                     Button {
                         model.undoStep()
                     } label: {
                         Label("逐步撤销", systemImage: "arrow.uturn.backward.circle")
                     }
                     .modifier(OptionalKeyboardShortcut(shortcut: model.shortcuts.key(for: .undoStep)?.keyboardShortcut))
-                    .disabled(!model.canUndoStep)
+                    .disabled(!model.canUndoStep || model.isReadOnly)
                 }
                 Section {
                     Button {
@@ -180,7 +206,7 @@ struct DocumentScreen: View {
                         Label("重做", systemImage: "arrow.uturn.forward")
                     }
                     .modifier(OptionalKeyboardShortcut(shortcut: model.shortcuts.key(for: .redo)?.keyboardShortcut))
-                    .disabled(!model.canRedo)
+                    .disabled(!model.canRedo || model.isReadOnly)
                 }
             } label: {
                 Image(systemName: "arrow.uturn.backward")
@@ -229,6 +255,62 @@ struct DocumentScreen: View {
     }
 
     // MARK: Banners / toast
+
+    private var readOnlyBanner: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "lock.fill")
+            VStack(alignment: .leading, spacing: 1) {
+                Text(readOnlyBannerText)
+                    .font(.footnote.weight(.medium))
+                    .lineLimit(1)
+                Text(readOnlyBannerDetail)
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+            if let controller = lockController, controller.canRequestEditable {
+                Button("切换为编辑") {
+                    controller.requestEditableMode()
+                }
+                .font(.footnote.bold())
+            }
+        }
+        .font(.footnote)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 6)
+        .background(.regularMaterial, in: Capsule())
+        .overlay(Capsule().stroke(Color.orange.opacity(0.45), lineWidth: 1))
+    }
+
+    private var readOnlyBannerText: String {
+        if let holder = lockController?.lockHolder {
+            if holder.holderType == .cli {
+                let command = compactCommand(holder.command)
+                return command.isEmpty ? "只读同步中 · CLI 正在编辑" : "只读同步中 · CLI 正在编辑（\(command)）"
+            }
+            return "只读同步中 · 文件已在另一个窗口打开"
+        }
+        if lockController?.canRequestEditable == true {
+            return "只读 · CLI 已结束编辑"
+        }
+        return "只读同步中 · 等待编辑权释放"
+    }
+
+    private var readOnlyBannerDetail: String {
+        if let error = lockController?.syncError {
+            return error
+        }
+        if lockController?.canRequestEditable == true {
+            return "文件已同步，可切换回编辑模式"
+        }
+        return "文件变化会自动刷新画面，当前窗口不可编辑"
+    }
+
+    private func compactCommand(_ command: String) -> String {
+        let parts = command.split(separator: " ").map(String.init)
+        let joined = parts.prefix(3).joined(separator: " ")
+        return joined.count > 30 ? String(joined.prefix(30)) + "…" : joined
+    }
 
     private var groupBanner: some View {
         HStack(spacing: 8) {

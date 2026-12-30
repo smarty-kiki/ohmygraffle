@@ -400,7 +400,7 @@ final class CanvasNSView: NSView {
                 ctx.restoreGState()
 
                 // Waypoint handles (E5) for manual routing
-                if case .orthogonalManual(let waypoints) = connector.routing {
+                if !model.isReadOnly, case .orthogonalManual(let waypoints) = connector.routing {
                     for (i, p) in waypoints.enumerated() {
                         let vp = toView(p)
                         let isSelected = model.selectedWaypoint == WaypointRef(connectorID: id, index: i + 1)
@@ -432,7 +432,7 @@ final class CanvasNSView: NSView {
         }
 
         // Resize handles (G2 / F3)
-        if let bounds = selectionHandleBounds(resolved: resolved), bounds.width > 0, bounds.height > 0 {
+        if !model.isReadOnly, let bounds = selectionHandleBounds(resolved: resolved), bounds.width > 0, bounds.height > 0 {
             let vr = viewRect(bounds)
             if model.selection.count > 1 || !model.selectedGroups.isEmpty {
                 ctx.saveGState()
@@ -590,7 +590,7 @@ final class CanvasNSView: NSView {
         guard let model else { return .none }
 
         // 1. Resize handles (view space)
-        if let bounds = selectionHandleBounds(resolved: model.resolvedConnectors), bounds.width > 0, bounds.height > 0 {
+        if !model.isReadOnly, let bounds = selectionHandleBounds(resolved: model.resolvedConnectors), bounds.width > 0, bounds.height > 0 {
             let vr = viewRect(bounds)
             for kind in HandleKind.allCases {
                 let p = CGPoint(x: vr.minX + vr.width * kind.unit.x, y: vr.minY + vr.height * kind.unit.y)
@@ -602,12 +602,14 @@ final class CanvasNSView: NSView {
 
         // 2. Waypoint handles of selected manual connectors
         let resolved = model.resolvedConnectors
-        for id in model.selection {
-            guard let connector = model.document.connector(withID: id),
-                  case .orthogonalManual(let waypoints) = connector.routing else { continue }
-            for (i, p) in waypoints.enumerated() {
-                if toView(p).distance(to: viewPoint) <= 12 {
-                    return .waypoint(WaypointRef(connectorID: id, index: i + 1))
+        if !model.isReadOnly {
+            for id in model.selection {
+                guard let connector = model.document.connector(withID: id),
+                      case .orthogonalManual(let waypoints) = connector.routing else { continue }
+                for (i, p) in waypoints.enumerated() {
+                    if toView(p).distance(to: viewPoint) <= 12 {
+                        return .waypoint(WaypointRef(connectorID: id, index: i + 1))
+                    }
                 }
             }
         }
@@ -732,6 +734,21 @@ final class CanvasNSView: NSView {
         guard let model else { return }
         let cp = toCanvas(vp)
 
+        if model.isReadOnly {
+            if model.tool == .select {
+                switch hit(at: vp) {
+                case .shape(let id), .connector(let id), .connectorLabel(let id, _):
+                    model.select(id, toggle: addToSelection)
+                case .none:
+                    if !addToSelection { model.clearSelection() }
+                default:
+                    break
+                }
+            }
+            needsDisplay = true
+            return
+        }
+
         if model.eyedropperActive {
             if let id = shapeHit(at: vp) {
                 if model.eyedropperPick(shapeID: id) { needsDisplay = true; return }
@@ -789,6 +806,18 @@ final class CanvasNSView: NSView {
     private func handleDoubleTap(at vp: CGPoint) {
         guard let model else { return }
         let cp = toCanvas(vp)
+        if model.isReadOnly {
+            switch hit(at: vp) {
+            case .shape(let id):
+                if model.document.group(withID: id) != nil { model.enterGroup(id) }
+            case .none:
+                model.zoomBy(1.5, anchorViewPoint: vp)
+            default:
+                break
+            }
+            needsDisplay = true
+            return
+        }
         switch hit(at: vp) {
         case .shape(let id):
             if model.document.group(withID: id) != nil {
@@ -849,7 +878,7 @@ final class CanvasNSView: NSView {
             connectorWasSoleSelectionOnMouseDown = (model.selection == [hitConnectorID])
         }
         updateReadout(toCanvas(vp))
-        if duplicateKeyHeld {
+        if duplicateKeyHeld && model.isEditable {
             // 按住 D + 点击：在该位置创建形状（复制选中形状样式，并用连接线连到选中的形状）
             _ = model.duplicateClickCreate(at: toCanvas(vp))
             duplicatedOnMouseDown = true
@@ -949,6 +978,26 @@ final class CanvasNSView: NSView {
     private func beginDrag(at vp: CGPoint) {
         guard let model else { return }
         let cp = toCanvas(vp)
+        if model.isReadOnly {
+            switch model.tool {
+            case .hand:
+                drag = .panCanvas(lastViewPoint: vp)
+            case .select:
+                switch hit(at: vp) {
+                case .shape(let id), .connector(let id), .connectorLabel(let id, _):
+                    model.select(id, toggle: addToSelection)
+                    selectionToggledOnMouseDown = true
+                    drag = .none
+                case .none:
+                    drag = .marquee(startView: vp, currentView: vp)
+                default:
+                    drag = .none
+                }
+            default:
+                drag = .none
+            }
+            return
+        }
         switch model.tool {
         case .hand:
             drag = .panCanvas(lastViewPoint: vp)
@@ -1283,6 +1332,9 @@ final class CanvasNSView: NSView {
     /// 按住式工具快捷键（选择/连接线/文字/抓手 + D 形状模式）。
     /// 返回 true 表示该按键已被按住式逻辑消费；修饰键组合也走同一套语义。
     private func handleMomentaryToolKey(_ command: ShortcutCommand, key: ShortcutKey, event: NSEvent, model: EditorModel) -> Bool {
+        if model.isReadOnly, command != .toolSelect, command != .toolHand {
+            return true
+        }
         if isToolCommand(command) {
             if !event.isARepeat {
                 if momentaryTool == nil {
@@ -1404,7 +1456,7 @@ final class CanvasNSView: NSView {
 
     /// 单选了可编辑文字的形状/文本框时直接打字：清空原有文字，以刚输入的字符作为开头进入文字编辑。
     private func beginTypingOnSelectedShape(with typed: String, model: EditorModel) -> Bool {
-        guard model.selection.count == 1 else { return false }
+        guard model.isEditable, model.selection.count == 1 else { return false }
         if let shape = model.selectedShapes.first {
             if case .image = shape.kind { return false }
             model.beginTextEditing(shapeID: shape.id, initialText: typed)
@@ -1506,6 +1558,14 @@ final class CanvasNSView: NSView {
 
     private func execute(_ command: ShortcutCommand) {
         guard let model else { return }
+        if model.isReadOnly {
+            switch command {
+            case .toolSelect, .toolHand, .copy, .selectAll, .zoomIn, .zoomOut, .zoomActualSize, .zoomToFit, .search, .toggleInspector:
+                break
+            default:
+                return
+            }
+        }
         switch command {
         case .toolSelect: model.tool = .select
         case .toolConnector: model.tool = .connector
@@ -1593,6 +1653,16 @@ final class CanvasNSView: NSView {
         }
 
         let hasSelection = !model.selection.isEmpty
+        if model.isReadOnly {
+            if hasSelection {
+                addWithShortcut("复制", command: .copy, .copy)
+            } else {
+                addWithShortcut("全选", command: .selectAll, .selectAll)
+            }
+            separator()
+            addWithShortcut("缩放以适应内容", command: .zoomToFit, .zoomToFit)
+            return menu.numberOfItems > 0 ? menu : nil
+        }
         if hasSelection {
             if let shapeID = model.selection.first(where: { model.document.shape(withID: $0) != nil }) {
                 add("编辑文字", .editText(shapeID), shortcut: .editText)

@@ -78,10 +78,60 @@
 
 ### 8. 工程化与持续交付
 
-- **本地 Swift Package**：`OhMyGraffleCore` 包含模型、几何、路由、布局、编辑、文件、渲染、搜索等纯 Swift 模块，**135 个 XCTest 单元测试**可直接在 macOS 运行。
-- **GitHub Actions CI**：每次推送 `main` 或 PR 自动运行 Core 测试并构建 Debug 版 App。
-- **GitHub Actions Release**：推送 `vX.Y.Z` tag 自动运行测试、构建 **Universal（arm64 + x86_64）** Release、校验版本与签名、生成 DMG / ZIP / `SHA256SUMS.txt`，并自动发布 GitHub Release（支持发布说明文件与自动生成 notes）。
+- **本地 Swift Package**：`OhMyGraffleCore` 包含模型、几何、路由、布局、编辑、文件、渲染、搜索等纯 Swift 模块，**139 个 XCTest 单元测试**可直接在 macOS 运行。
+- **GitHub Actions CI**：每次推送 `main` 或 PR 自动运行 Core 测试、构建 `omg` CLI 并构建 Debug 版 App。
+- **GitHub Actions Release**：推送 `vX.Y.Z` tag 自动运行测试、构建 **Universal（arm64 + x86_64）** App 与 `omg` CLI、校验版本与签名、生成 DMG / ZIP / CLI 包 / SKILL 包 / `SHA256SUMS.txt`，并自动发布 GitHub Release（支持发布说明文件与自动生成 notes）。
 - 完整发布流程见 [`docs/RELEASING.md`](docs/RELEASING.md)。
+
+---
+
+## Agent 调用：无界面 CLI + SKILL
+
+除了给人用的 App，OhMyGraffle 还提供面向 Agent 的无界面能力：
+
+### `omg` CLI
+
+`omg` 复用同一个 `OhMyGraffleCore`，无需打开 App 即可读写 `.graffle`：
+
+```bash
+# 查看文件结构、对象 ID、锁状态
+omg info diagram.graffle --json
+
+# 从 JSON 规格生成流程图 / 思维导图 / 网格图，并自动布局
+omg build spec.json -o diagram.graffle --layout hierarchical-down --json
+
+# 在一个原子事务里批量添加 / 修改 / 删除对象并重新布局
+omg patch diagram.graffle --ops ops.json --json
+
+# 自动布局、校验、搜索、渲染 PNG 预览
+omg layout diagram.graffle --type mindmap --root "根节点" --json
+omg validate diagram.graffle --json
+omg search diagram.graffle "验证" --json
+omg render diagram.graffle -o preview.png --scale 2 --json
+```
+
+- 写命令：`build` / `patch` / `layout` / `route`；读命令：`info` / `validate` / `render` / `search`。
+- 写文件使用同一套 `OmnidraftFile.encode` + 原子替换，生成的文件同时兼容 OmniGraffle 并保留无损快照。
+- 所有命令均支持 `--json`，错误返回结构化错误码（`LOCKED_BY_CLIENT`、`INVALID_SPEC` 等）。
+
+### SKILL 包
+
+[`skill/ohmygraffle/`](skill/ohmygraffle/) 提供可直接安装给 Agent 的 `SKILL.md` 与参考资料：
+
+- `SKILL.md`：触发条件、标准工作流、锁规则与错误处理规范；
+- `references/spec-schema.md`：`build` 的 JSON 规格；
+- `references/operations.md`：`patch` 操作、选择器、`info` 返回结构；
+- `references/examples.md`：流程图、思维导图、增量修改与锁定处理示例；
+- `scripts/ensure-omg.sh`：定位或从源码构建 `omg`。
+
+### 单写者模式与只读同步
+
+同一个 `.graffle` 文件同一时刻只允许一个编辑者，保证不会出现双端覆盖：
+
+- 每个文档旁边有隐藏锁文件 `.<文件名>.omg-lock`，编辑者用 `flock` 独占，进程崩溃时由系统自动释放。
+- **CLI 正在编辑 → App 打开同一文件**：App 进入「只读同步」模式，禁用全部编辑操作，监听文件变化并自动刷新画面；即使 CLI 命令之间短暂释放锁，App 也保持粘性只读，不抢占编辑权。CLI 结束后横幅提示，可手动点击「切换为编辑」。
+- **App 正在编辑 → CLI 写命令**：CLI 立即失败并返回 `LOCKED_BY_CLIENT`，提示「文件正被 OhMyGraffle 客户端打开，CLI 只能读取」；CLI 的读取、校验、搜索和渲染命令仍然可用。
+- 打开文件编辑时 App 与 CLI 都通过 `DocumentLockController` / `FileEditLock` 协调状态，避免自动保存与外部写入互相覆盖。
 
 ---
 
@@ -94,6 +144,8 @@
 | `OhMyGraffle-1.0.0-macOS-universal.dmg` | 推荐：打开后拖入 Applications 安装 |
 | `OhMyGraffle-1.0.0-macOS-universal.zip` | 解压即用的 App 压缩包 |
 | `SHA256SUMS.txt` | 下载文件校验和 |
+
+> 1.0.0 初始 Release 只包含 App 的 DMG / ZIP；包含 `omg` CLI 与 SKILL 包的新 Release 由后续 tag 自动产出（见 [`docs/RELEASING.md`](docs/RELEASING.md)）。
 
 - **系统要求**：macOS 14.0 或更高版本；Universal 二进制支持 Apple Silicon 与 Intel Mac。
 - **签名说明**：当前 Release 使用 ad-hoc 签名，未经过 Apple Developer ID 公证。首次打开请右键点击 App →「打开」，或执行：
@@ -113,6 +165,7 @@
 - 自动布局：层级向下 / 向右、思维导图、网格布局、一键自动走线、自动连线
 - 文档：OmniGraffle 兼容 `.graffle` 读写、自动保存、窗口 frame 记忆、新 / 打开 / 保存 / 另存、文档标题菜单
 - 快捷键：按住式工具快捷键、D 形状模式、文字与标签编辑、搜索、39 项可自定义操作与动态系统 Edit 菜单
+- Agent 能力：`omg` 无界面 CLI（build / info / patch / layout / route / validate / render / search）、SKILL 包、单写者编辑锁与只读同步模式
 
 不支持 / 明确不做：多画布 / 画板、旋转 / 翻转、渐变填充、型版库、自由绘制多边形、只读演示模式、图层显示 / 隐藏与锁定、模板、中英文切换、iPad 分屏、插件 / 脚本。
 
@@ -160,7 +213,7 @@ ohmygraffle/
 ├── .github/workflows/             ci.yml（CI 测试/构建）、release.yml（tag 自动发布）
 ├── Config/Info.plist              文档类型、自有 .graffle UTI 与 OmniGraffle UTI 兼容声明
 ├── OhMyGraffle/                   macOS App（SwiftUI 外壳 + AppKit 画布）
-│   ├── App/                       OhMyGraffleApp / OmnidraftDocument / EditorModel / Shortcuts / WindowFramePersistence
+│   ├── App/                       OhMyGraffleApp / OmnidraftDocument / EditorModel / Shortcuts / WindowFramePersistence / DocumentLockController
 │   ├── Canvas/                    CanvasNSView（绘制 + 鼠标键盘交互）/ MinimapView
 │   ├── Views/                     EditorRootView / InspectorPanel / InlineSearchBar / ShortcutsSettingsView / TextEditArea
 │   └── Resources/Assets.xcassets  应用图标
@@ -170,11 +223,13 @@ ohmygraffle/
 │   │   ├── Geometry/              ConnectionPointCalculator(D20) / OrthogonalRouter / ConnectionResolver
 │   │   ├── Layout/                LayoutEngine（层级 / 思维导图 / 网格 / 自动连线 / 自动走线）
 │   │   ├── Editing/               DocumentEditing / UndoHistory
-│   │   ├── File/                  OmnidraftFile / OmniGraffleArchive / ZipArchive
+│   │   ├── File/                  OmnidraftFile / OmniGraffleArchive / ZipArchive / FileEditLock（编辑锁 / 原子写 / 文件监听）
 │   │   ├── Export/                DocumentRenderer / PNGRenderer
 │   │   └── Search/                DocumentSearch
-│   └── Tests/OhMyGraffleCoreTests/ 135 个 XCTest 单元测试
-├── scripts/build-release.sh       通用 Universal Release 构建、打包 DMG/ZIP 与校验和脚本
+│   ├── Sources/omg/               无界面 CLI 可执行目标（build / info / patch / layout / render / validate / search）
+│   └── Tests/OhMyGraffleCoreTests/ 139 个 XCTest 单元测试
+├── skill/ohmygraffle/             Agent SKILL 包（SKILL.md、references、scripts）
+├── scripts/build-release.sh       通用 Universal Release 构建、打包 DMG/ZIP/CLI/SKILL 与校验和脚本
 ├── release-notes/                 版本发布说明（vX.Y.Z.md，供 Release workflow 使用）
 ├── docs/                          REQUIREMENTS / ARCHITECTURE / RELEASING 等文档
 ├── CHANGELOG.md                   版本变更记录
@@ -190,6 +245,9 @@ ohmygraffle/
 ```bash
 # 运行 Core 单元测试（macOS 本机）
 cd Core && swift test
+
+# 构建无界面 CLI（产物在 swift build --show-bin-path 下：omg）
+cd Core && swift build --product omg
 
 # 构建 Debug 版 App
 xcodebuild -project OhMyGraffle.xcodeproj -scheme OhMyGraffle \
@@ -208,4 +266,4 @@ git tag -a v1.0.1 -m "OhMyGraffle 1.0.1"
 git push origin v1.0.1
 ```
 
-推送 tag 后，`Release` workflow 会自动运行测试、构建 Universal App、生成 DMG / ZIP / `SHA256SUMS.txt` 并创建 GitHub Release。详细步骤见 [`docs/RELEASING.md`](docs/RELEASING.md)。
+推送 tag 后，`Release` workflow 会自动运行测试、构建 Universal App 与 `omg` CLI、生成 DMG / ZIP / CLI 包 / SKILL 包 / `SHA256SUMS.txt` 并创建 GitHub Release。详细步骤见 [`docs/RELEASING.md`](docs/RELEASING.md)。
