@@ -23,7 +23,7 @@ enum AgentSkillPrompt {
     }
 
     static var appVersion: String {
-        (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "1.0.1"
+        (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "1.0.2"
     }
 
     static var prompt: String {

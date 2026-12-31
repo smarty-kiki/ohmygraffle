@@ -388,7 +388,9 @@ struct TextEditOverlay: View {
                 }
                 .bold()
             }
-            TextEditArea(text: $model.textEditBuffer, selectAllOnFocus: model.textEditSelectAllOnFocus, onCancel: {
+            TextEditArea(text: $model.textEditBuffer, selectAllOnFocus: model.textEditSelectAllOnFocus, onConfirm: {
+                model.commitTextEditing()
+            }, onCancel: {
                 model.cancelTextEditing()
             })
             .id(editIdentity)

@@ -3,10 +3,11 @@ import AppKit
 
 /// 文字编辑弹层里的多行输入区域：用 AppKit `NSTextView` 实现，
 /// 出现后立即成为第一响应者并把光标放到末尾，保证直接输入/继续输入不丢字；
-/// ESC 通过 `cancelOperation` 交给调用方取消编辑。
+/// ESC 通过 `cancelOperation` 交给调用方取消编辑；回车确定，⌘↩ 换行。
 struct TextEditArea: NSViewRepresentable {
     @Binding var text: String
     var selectAllOnFocus: Bool = false
+    var onConfirm: () -> Void
     var onCancel: () -> Void
 
     final class Coordinator: NSObject, NSTextViewDelegate {
@@ -40,6 +41,15 @@ struct TextEditArea: NSViewRepresentable {
         func textView(_ textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
             if commandSelector == #selector(NSResponder.cancelOperation(_:)) {
                 parent.onCancel()
+                return true
+            }
+            if commandSelector == #selector(NSResponder.insertNewline(_:)) {
+                // 回车确定；⌘↩ 才插入换行。
+                if NSApp.currentEvent?.modifierFlags.contains(.command) == true {
+                    textView.insertNewline(nil)
+                } else {
+                    parent.onConfirm()
+                }
                 return true
             }
             return false

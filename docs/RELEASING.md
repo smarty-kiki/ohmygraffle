@@ -13,7 +13,7 @@
 ## 本地复现发布构建
 
 ```bash
-./scripts/build-release.sh 1.0.1
+./scripts/build-release.sh 1.0.2
 ```
 
 产物输出到 `dist/`（已加入 `.gitignore`）。

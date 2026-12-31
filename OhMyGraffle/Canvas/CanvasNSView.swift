@@ -1491,11 +1491,16 @@ final class CanvasNSView: NSView {
             return
         }
         if key.input == "return" {
-            if model.textEditSelectAllOnFocus {
-                model.textEditBuffer = "\n"
-                model.textEditSelectAllOnFocus = false
+            if key.modifiers.contains(.command) {
+                if model.textEditSelectAllOnFocus {
+                    model.textEditBuffer = "\n"
+                    model.textEditSelectAllOnFocus = false
+                } else {
+                    model.textEditBuffer += "\n"
+                }
             } else {
-                model.textEditBuffer += "\n"
+                model.commitTextEditing()
+                needsDisplay = true
             }
             return
         }

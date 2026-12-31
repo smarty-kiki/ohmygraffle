@@ -99,7 +99,7 @@ omg route file.graffle --json
 {
   "ok": true,
   "file": "/abs/path/a.graffle",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "lock": { "state": "unlocked" },
   "summary": { "shapes": 4, "connectors": 3, "groups": 0, "labels": 5 },
   "contentBounds": { "x": 0, "y": 0, "width": 640, "height": 420 },

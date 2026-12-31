@@ -3,7 +3,7 @@ import CoreGraphics
 import ImageIO
 import OhMyGraffleCore
 
-let omgVersion = "1.0.1"
+let omgVersion = "1.0.2"
 
 // MARK: - Dispatch
 

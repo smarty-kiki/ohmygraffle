@@ -7,7 +7,7 @@
 
 **OhMyGraffle** 是一款用 **Swift / SwiftUI + AppKit** 原生实现的 macOS 概念图与流程图工具，定位为 **OmniGraffle 的轻量简化版**：保留画流程图真正需要的形状、连接线、分组、自动布局和属性编辑能力，去掉学习成本高、使用频率低的复杂功能，同时**原生读写 `.graffle` 文件，与 OmniGraffle 双向兼容**。
 
-> 最新版本：**1.0.1** · [下载 Release](https://github.com/smarty-kiki/ohmygraffle/releases/latest) · 支持 macOS 14+ · Universal（Apple Silicon + Intel）
+> 最新版本：**1.0.2** · [下载 Release](https://github.com/smarty-kiki/ohmygraffle/releases/latest) · 支持 macOS 14+ · Universal（Apple Silicon + Intel）
 
 ---
 
@@ -46,7 +46,7 @@
   - 松开 `D` 立即回到选择模式。
 - **按住式模式切换**：`V` 选择、`D` 形状、`C` 连接线、`T` 文本、`空格` 抓手；按住生效、松开复位，不需要手动切回选择工具。工具栏上的模式按钮点击会展示提示，避免误触改变状态。
 - **直接打字编辑**：选中单个形状 / 文本框后直接打字，会清空原文并以输入字符立即进入编辑弹层；选中单个连接线后直接打字会编辑它的标签；点击已有标签进入编辑并全选原文，可直接替换。
-- **文字排版**：字体、字号、粗体 / 斜体 / 下划线、文字颜色、九宫格水平 + 垂直对齐；支持双击编辑、自动换行。
+- **文字排版**：字体、字号、粗体 / 斜体 / 下划线、文字颜色、九宫格水平 + 垂直对齐；支持双击编辑、自动换行。编辑弹层里回车确定，`⌘↩` 换行。
 - **智能辅助**：拖动时显示对齐参考线与网格吸附；连续方向键移动 10 像素、`⇧` + 方向键 1 像素；窗口位置与尺寸跨启动记忆。
 
 ### 5. 一键整理，自动布局覆盖常见图形场景
@@ -149,10 +149,10 @@ omg render diagram.graffle -o preview.png --scale 2 --json
 
 | 文件 | 说明 |
 |---|---|
-| `OhMyGraffle-1.0.1-macOS-universal.dmg` | 推荐：打开后拖入 Applications 安装（App 内已内置 SKILL 与 `omg` CLI） |
-| `OhMyGraffle-1.0.1-macOS-universal.zip` | 解压即用的 App 压缩包 |
-| `OhMyGraffle-1.0.1-macOS-universal-omg.zip` | 独立 Universal `omg` CLI 二进制 |
-| `OhMyGraffle-1.0.1-ohmygraffle-skill.zip` | 独立 Agent SKILL 包 |
+| `OhMyGraffle-1.0.2-macOS-universal.dmg` | 推荐：打开后拖入 Applications 安装（App 内已内置 SKILL 与 `omg` CLI） |
+| `OhMyGraffle-1.0.2-macOS-universal.zip` | 解压即用的 App 压缩包 |
+| `OhMyGraffle-1.0.2-macOS-universal-omg.zip` | 独立 Universal `omg` CLI 二进制 |
+| `OhMyGraffle-1.0.2-ohmygraffle-skill.zip` | 独立 Agent SKILL 包 |
 | `SHA256SUMS.txt` | 下载文件校验和 |
 
 - **系统要求**：macOS 14.0 或更高版本；Universal 二进制支持 Apple Silicon 与 Intel Mac。
@@ -262,7 +262,7 @@ xcodebuild -project OhMyGraffle.xcodeproj -scheme OhMyGraffle \
   -configuration Debug -destination 'platform=macOS' CODE_SIGNING_ALLOWED=NO build
 
 # 本地复现发布构建（可选，输出到 dist/）
-./scripts/build-release.sh 1.0.1
+./scripts/build-release.sh 1.0.2
 ```
 
 > 正式 Release 由 GitHub Actions 在 GitHub 托管 macOS runner 上构建并发布，不依赖本地产物。
