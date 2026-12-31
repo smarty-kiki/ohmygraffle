@@ -45,6 +45,16 @@ jobs:
         run: |
           BUILD_NUMBER="${GITHUB_RUN_NUMBER}" ./scripts/build-release.sh "$VERSION"
 
+      - name: Verify latest aliases
+        run: |
+          for f in \
+            OhMyGraffle-latest-macOS-universal.dmg \
+            OhMyGraffle-latest-macOS-universal.zip \
+            OhMyGraffle-latest-macOS-universal-omg.zip \
+            OhMyGraffle-latest-ohmygraffle-skill.zip; do
+            test -s "dist/$f" || { echo "error: missing dist/$f" >&2; exit 1; }
+          done
+
       - name: Upload workflow artifacts
         uses: actions/upload-artifact@v4
         with:

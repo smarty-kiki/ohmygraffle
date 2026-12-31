@@ -27,6 +27,10 @@ DMG_NAME="${APP_NAME}-${VERSION}-macOS-universal.dmg"
 ZIP_NAME="${APP_NAME}-${VERSION}-macOS-universal.zip"
 OMG_ZIP_NAME="${APP_NAME}-${VERSION}-macOS-universal-omg.zip"
 SKILL_ZIP_NAME="${APP_NAME}-${VERSION}-ohmygraffle-skill.zip"
+LATEST_DMG_NAME="${APP_NAME}-latest-macOS-universal.dmg"
+LATEST_ZIP_NAME="${APP_NAME}-latest-macOS-universal.zip"
+LATEST_OMG_ZIP_NAME="${APP_NAME}-latest-macOS-universal-omg.zip"
+LATEST_SKILL_ZIP_NAME="${APP_NAME}-latest-ohmygraffle-skill.zip"
 
 rm -rf "$BUILD_DIR" "$DIST_DIR"
 mkdir -p "$BUILD_DIR" "$DIST_DIR"
@@ -112,11 +116,20 @@ mkdir -p "$SKILL_STAGING"
 ditto --norsrc --noextattr "$ROOT/skill/ohmygraffle" "$SKILL_STAGING/ohmygraffle"
 ditto --norsrc --noextattr -c -k --keepParent "$SKILL_STAGING/ohmygraffle" "$DIST_DIR/$SKILL_ZIP_NAME"
 
+# Stable "latest" aliases: identical bytes under version-less names, so the website can
+# link to /releases/latest/download/<name> and always get the newest release.
+echo "==> Writing latest-* aliases"
+cp "$DIST_DIR/$DMG_NAME" "$DIST_DIR/$LATEST_DMG_NAME"
+cp "$DIST_DIR/$ZIP_NAME" "$DIST_DIR/$LATEST_ZIP_NAME"
+cp "$DIST_DIR/$OMG_ZIP_NAME" "$DIST_DIR/$LATEST_OMG_ZIP_NAME"
+cp "$DIST_DIR/$SKILL_ZIP_NAME" "$DIST_DIR/$LATEST_SKILL_ZIP_NAME"
+
 # Checksums.
 echo "==> Writing SHA256SUMS.txt"
 (
   cd "$DIST_DIR"
-  shasum -a 256 "$DMG_NAME" "$ZIP_NAME" "$OMG_ZIP_NAME" "$SKILL_ZIP_NAME" > SHA256SUMS.txt
+  shasum -a 256 "$DMG_NAME" "$ZIP_NAME" "$OMG_ZIP_NAME" "$SKILL_ZIP_NAME" \
+    "$LATEST_DMG_NAME" "$LATEST_ZIP_NAME" "$LATEST_OMG_ZIP_NAME" "$LATEST_SKILL_ZIP_NAME" > SHA256SUMS.txt
 )
 
 echo "==> Release artifacts in $DIST_DIR"

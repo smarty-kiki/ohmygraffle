@@ -153,6 +153,7 @@ omg render diagram.graffle -o preview.png --scale 2 --json
 | `OhMyGraffle-1.0.2-macOS-universal.zip` | 解压即用的 App 压缩包 |
 | `OhMyGraffle-1.0.2-macOS-universal-omg.zip` | 独立 Universal `omg` CLI 二进制 |
 | `OhMyGraffle-1.0.2-ohmygraffle-skill.zip` | 独立 Agent SKILL 包 |
+| `OhMyGraffle-latest-macOS-universal.dmg`（及 `latest` 同系列） | 始终指向最新版的稳定命名别名；可用 `https://github.com/smarty-kiki/ohmygraffle/releases/latest/download/OhMyGraffle-latest-macOS-universal.dmg` 直接下载最新版 |
 | `SHA256SUMS.txt` | 下载文件校验和 |
 
 - **系统要求**：macOS 14.0 或更高版本；Universal 二进制支持 Apple Silicon 与 Intel Mac。
